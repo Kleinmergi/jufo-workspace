@@ -26,7 +26,7 @@ Unter **Recherche → PDF hinzufügen** lädt JuFo das PDF in die Projektdateien
 
 Betreuende können über **Links importieren** bis zu 100 Webadressen auf einmal einfügen. Gib pro Zeile eine Adresse oder `Titel | https://example.org` ein. Ein gemeinsames Schlagwort macht den ganzen Import über die Quellensuche auffindbar. JuFo überspringt bereits vorhandene Adressen.
 
-Die PDF-Vorschau läuft lokal im Browser. Externe HTTPS-Seiten lädt JuFo erst nach Auswahl von **Externe Vorschau laden**. Websites können ihre Einbettung blockieren. In diesem Fall steht der Link zum neuen Tab bereit.
+Die PDF-Vorschau läuft lokal im Browser. Beim Auswählen einer HTTPS-Webquelle lädt der Browser die externe Vorschau automatisch. Manche Websites blockieren die Einbettung oder haben ein festes Layout. In diesem Fall kannst du die Webseite über **Webseite im neuen Tab öffnen** ansehen und die Vorschau in JuFo schließen.
 
 ## Werkzeuge und Austauschformate
 

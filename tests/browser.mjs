@@ -98,18 +98,21 @@ try{
   await teacher.getByRole('heading',{name:'Beobachtung am Abend',exact:true}).waitFor()
   await go(student,'journal','Forschungstagebuch')
   await student.getByText('Die Testreihe ist aufgebaut.').waitFor()
+  for(const page of [teacher,student])await page.route('https://example.org/**', route=>route.fulfill({
+    contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><p>Testvorschau</p>'
+  }))
   await go(teacher,'source','Recherche')
   await teacher.getByRole('button',{name:'Quelle / Link',exact:true}).click()
   await teacher.getByLabel('Titel',{exact:true}).fill('Astronomie im Netz')
   await teacher.getByLabel('Webadresse').fill('https://example.org/')
   await teacher.getByRole('button',{name:'Speichern',exact:true}).click()
   await teacher.getByRole('button',{name:/Astronomie im Netz/}).click()
-  assert.equal(await teacher.locator('.research-web-frame').count(),0)
   assert.equal(await teacher.getByRole('link',{name:'Webseite im neuen Tab öffnen'}).getAttribute('href'),'https://example.org/')
-  await teacher.route('https://example.org/', route=>route.fulfill({contentType:'text/html',body:'<p>Testvorschau</p>'}))
-  await teacher.getByRole('button',{name:'Externe Vorschau laden'}).click()
   await teacher.frameLocator('.research-web-frame').getByText('Testvorschau').waitFor()
-  await teacher.unroute('https://example.org/')
+  await teacher.getByRole('button',{name:'Vorschau schließen'}).click()
+  await teacher.locator('.research-web-frame').waitFor({state:'detached'})
+  await teacher.getByRole('button',{name:'Vorschau wieder öffnen'}).click()
+  await teacher.frameLocator('.research-web-frame').getByText('Testvorschau').waitFor()
 
   await teacher.getByRole('button',{name:'Links importieren',exact:true}).click()
   await teacher.getByLabel('Linkliste').fill('Fachartikel | https://example.org/recherche\nhttps://example.org/')
@@ -121,7 +124,19 @@ try{
   await go(student,'source','Recherche')
   assert.equal(await student.getByRole('button',{name:'Links importieren',exact:true}).count(),0)
   await student.getByLabel('Quellen durchsuchen').fill('Betreuungsmaterial')
-  await student.getByRole('button',{name:/Fachartikel/}).waitFor()
+  await student.getByRole('button',{name:/Fachartikel/}).click()
+  await student.frameLocator('.research-web-frame').getByText('Testvorschau').waitFor()
+  const webLayout=await student.locator('.research-web-frame').evaluate(frame=>{
+    const panel=frame.closest('.research-preview')
+    const css=getComputedStyle(panel)
+    return {
+      width:Math.round(frame.getBoundingClientRect().width),
+      available:Math.round(panel.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)),
+      page:document.documentElement.scrollWidth
+    }
+  })
+  assert.equal(webLayout.width,webLayout.available)
+  assert.equal(webLayout.page,390)
   await student.getByLabel('Quellen durchsuchen').fill('')
 
   const fixture=await desktop.newPage()

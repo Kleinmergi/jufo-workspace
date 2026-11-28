@@ -651,7 +651,7 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 
 .research-desk,.research-source-desk,.research-workbench{display:grid;gap:14px;align-items:start;min-width:0}
 .research-desk{grid-template-columns:minmax(185px,.26fr) minmax(0,1fr)}
-.research-workbench{grid-template-columns:minmax(0,1.35fr) minmax(240px,1fr)}
+.research-workbench{grid-template-columns:minmax(0,1fr) clamp(240px,24vw,330px)}
 .research-desk .panel{min-width:0;overflow-wrap:anywhere}
 .research-source-list{display:grid;gap:5px;max-height:min(52vh,650px);overflow:auto;margin-top:10px}
 .research-source{display:flex;gap:9px;align-items:center;text-align:left;border:1px solid transparent;background:transparent;color:var(--text);padding:8px;border-radius:8px;min-width:0;min-height:42px}
@@ -662,7 +662,8 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .research-source[aria-pressed=true] svg{color:var(--link,var(--green))}
 .research-prose,.research-notes .comment p{white-space:pre-wrap}
 .research-preview-actions,.research-preview .field,.research-preview .research-web-frame{margin-block:8px}
-.research-web-frame{width:100%;height:clamp(340px,60vh,800px);border:1px solid var(--frame);border-radius:8px;background:white}
+.research-preview{overflow-x:clip}
+.research-web-frame{display:block;inline-size:100%;max-inline-size:100%;block-size:clamp(340px,72dvh,1000px);border:1px solid var(--frame);border-radius:8px;background:white}
 .research-page-controls{justify-content:center;margin-block:8px}
 .research-canvas{min-height:120px;border-radius:8px;background:var(--card);overflow:hidden;text-align:center}
 .research-canvas canvas{height:auto;max-width:100%;margin:0 auto;vertical-align:top}

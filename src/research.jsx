@@ -93,12 +93,13 @@ function SourceImport({projectId,sources,close,onImport}){
 
 function SourceDesk({source,view,user,edit,save,create,allowedRecord,draft,setDraft}){
   const [choice,setChoice]=useState('')
-  const [embeddedUrl,setEmbeddedUrl]=useState('')
+  const [closedUrl,setClosedUrl]=useState('')
   const [tab,setTab]=useState('preview')
   const action=useAsync()
   const {project,records}=view
   const href=safeUrl(source.data.url)
-  const embed=!!href&&embeddedUrl===href
+  const canEmbed=href&&new URL(href).protocol==='https:'
+  const embed=canEmbed&&closedUrl!==href
   const pdfs=(source.data.links||[]).map(id=>records.find(record=>record.id===id&&record.type==='file'&&record.data.mime==='application/pdf')).filter(Boolean)
   const related=records.filter(record=>allowedRecord(record.type)&&record.id!==source.id&&!pdfs.includes(record)&&(source.data.links?.includes(record.id)||record.data.links?.includes(source.id)))
   const active=choice==='web'&&href?'web':pdfs.find(record=>record.id===choice)?.id||pdfs[0]?.id||(href?'web':'')
@@ -118,7 +119,7 @@ function SourceDesk({source,view,user,edit,save,create,allowedRecord,draft,setDr
     </Panel>
     <div className="research-workbench" data-view={tab}>
       <Panel title="Vorschau" icon={FileText} extra="research-preview">
-        {(pdfs.length>1||pdfs.length>0&&href)&&<Field label="Datei oder Webseite" value={active} onChange={value=>{setChoice(value);setEmbeddedUrl('')}} options={[...pdfs.map(record=>[record.id,record.data.title]),...(href?[['web','Webseite']]:[])]}/>}
+        {(pdfs.length>1||pdfs.length>0&&href)&&<Field label="Datei oder Webseite" value={active} onChange={value=>{setChoice(value);setClosedUrl('')}} options={[...pdfs.map(record=>[record.id,record.data.title]),...(href?[['web','Webseite']]:[])]}/>}
         {pdf&&<>
           <Suspense fallback={<Spinner/>}><PdfDesk key={pdf.id} title={pdf.data.title} url={fileUrl(project.id,pdf.id,true)}/></Suspense>
           <div className="actions research-preview-actions">
@@ -127,11 +128,14 @@ function SourceDesk({source,view,user,edit,save,create,allowedRecord,draft,setDr
           </div>
         </>}
         {active==='web'&&<>
-          <div className="actions research-preview-actions"><a className="btn" href={href} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Webseite im neuen Tab öffnen</a></div>
-          {new URL(href).protocol==='https:'&&<>
-            {embed?<iframe className="research-web-frame" title={'Webvorschau: '+source.data.title} src={href} sandbox="allow-scripts" referrerPolicy="no-referrer"/>:<button className="btn" onClick={()=>setEmbeddedUrl(href)}>Externe Vorschau laden</button>}
-            <p className="muted small">{embed?'Falls die Webseite die Einbettung blockiert, öffne sie im neuen Tab.':'Beim Laden der Vorschau stellt dein Browser eine Verbindung zur externen Webseite her.'}</p>
-          </>}
+          <div className="actions research-preview-actions">
+            <a className="btn primary" href={href} target="_blank" rel="noreferrer" onClick={()=>setClosedUrl(href)}><ExternalLink size={15}/> Webseite im neuen Tab öffnen</a>
+            {canEmbed&&(embed
+              ?<button className="btn" onClick={()=>setClosedUrl(href)}>Vorschau schließen</button>
+              :<button className="btn" onClick={()=>setClosedUrl('')}>Vorschau wieder öffnen</button>)}
+          </div>
+          {embed&&<p className="muted small">Wenn die Webseite die Vorschau blockiert, öffne sie im neuen Tab. Deine Notizen bleiben hier.</p>}
+          {embed&&<iframe className="research-web-frame" title={'Webvorschau: '+source.data.title} src={href} sandbox="allow-scripts" referrerPolicy="no-referrer"/>}
         </>}
         {!active&&<Empty icon={FileText}>Verknüpfe unter „Bearbeiten“ eine vorhandene PDF-Datei oder füge eine Webadresse hinzu.</Empty>}
       </Panel>
