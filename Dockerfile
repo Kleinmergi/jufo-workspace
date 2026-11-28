@@ -1,0 +1,25 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY index.html vite.config.js ./
+COPY public public
+COPY src src
+COPY server/presentation.mjs server/presentation.mjs
+RUN npm run build && npm prune --omit=dev
+
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production DATA_DIR=/data PORT=8080
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates msmtp php-cli \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir /data \
+    && chown node:node /data
+COPY deploy/jufo-mail.ini /etc/php/8.2/cli/conf.d/99-jufo-mail.ini
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY server ./server
+USER node
+EXPOSE 8080
+CMD ["node","server/index.mjs"]

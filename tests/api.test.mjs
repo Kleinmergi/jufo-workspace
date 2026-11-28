@@ -1,0 +1,210 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout } from 'node:timers/promises'
+import { unzipSync, strFromU8 } from 'fflate'
+
+async function port(){
+  const server=createServer()
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const p=server.address().port
+  await new Promise(resolve=>server.close(resolve))
+  return p
+}
+test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {timeout:25000}, async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'jufo-test-'))
+  const basePort=await port()
+  const secret=randomBytes(18).toString('hex')
+  let proc
+  async function start(){
+    proc=spawn(process.execPath,['server/index.mjs'],{env:{...process.env,DATA_DIR:folder,PORT:String(basePort),HOST:'127.0.0.1',ADMIN_USERNAME:'admin',ADMIN_PASSWORD:secret,SECURE_COOKIES:'0',BACKUP_INTERVAL_HOURS:'0'},stdio:['ignore','pipe','pipe']})
+    let logs=''
+    proc.stderr.on('data',text=>logs+=text)
+    await new Promise((resolve,reject)=>{
+      proc.stdout.on('data',chunk=>{if(chunk.toString().includes('bereit'))resolve()})
+      proc.once('exit',code=>reject(new Error('Server exit '+code+' '+logs)))
+    })
+  }
+  async function stop(){if(proc?.exitCode===null){const done=once(proc,'exit');proc.kill();await done}}
+  function client(){
+    let cookie=''
+    return async(path,{method='GET',body,status=200,raw=false,headers={},signal}={})=>{
+      const multipart=body instanceof FormData
+      const response=await fetch('http://127.0.0.1:'+basePort+'/api'+path,{method,body:body===undefined||multipart?body:JSON.stringify(body),signal,headers:{'X-JuFo-Request':'1',Cookie:cookie,...(!multipart&&body!==undefined?{'Content-Type':'application/json'}:{}),...headers}})
+      const set=response.headers.get('set-cookie')
+      if(set)cookie=set.split(';')[0]
+      if(raw&&response.status===status)return response
+      const data=await response.json()
+      assert.equal(response.status,status,JSON.stringify(data))
+      return data
+    }
+  }
+  try{
+    await start()
+    const admin=client(), teacher=client(), student=client(), outsider=client(), publicClient=client()
+    await publicClient('/projects',{status:401})
+    assert.deepEqual(await publicClient('/config'),{demo:false,passwordRecovery:false})
+    await admin('/login',{method:'POST',body:{username:'admin',password:secret}})
+    assert.deepEqual((await admin('/projects')).projects,[])
+    assert.deepEqual((await admin('/admin')).users.map(user=>user.username),['admin'])
+    await admin('/admin/users',{method:'POST',status:201,body:{username:'teacher',name:'Lehrkraft',password:secret,role:'teacher'}})
+    const t=await teacher('/login',{method:'POST',body:{username:'teacher',password:secret}})
+    await teacher('/admin',{status:403})
+    const {id}=await teacher('/projects',{method:'POST',status:201,body:{title:'Testprojekt',year:2027}})
+    const p='/projects/'+id
+    const {code}=await teacher(p+'/invites',{method:'POST',body:{role:'student'}})
+    const s=await student('/register',{method:'POST',body:{code,username:'test-student',name:'Schülerin',password:secret,role:'admin'}})
+    assert.equal(s.role,'student')
+    assert.equal((await student('/projects')).projects[0].id,id)
+    await student('/projects',{method:'POST',status:403,body:{title:'Unbefugt'}})
+    await student(p+'/invites',{method:'POST',status:403,body:{role:'teacher'}})
+    await admin('/admin/users',{method:'POST',status:201,body:{username:'other',name:'Andere Lehrkraft',password:secret,role:'teacher'}})
+    await outsider('/login',{method:'POST',body:{username:'other',password:secret}})
+    await outsider(p,{status:404})
+    await admin(p,{status:404})
+    await teacher(p+'/records',{method:'POST',headers:{'X-JuFo-Request':'0'},status:403,body:{type:'task',data:{title:'Unerlaubte Mutation'}}})
+    const initial=await teacher(p)
+    assert.equal(initial.records.filter(r=>r.type==='phase').length,8)
+    assert.equal(initial.records.filter(r=>r.type==='report').length,10)
+    await student(p+'/presentation',{method:'PUT',status:403,body:{version:initial.project.version,presentation:{profile:'starter'}}})
+    await teacher(p+'/presentation',{method:'PUT',body:{version:initial.project.version,presentation:{profile:'starter',modules:['tasks','bad','tasks'],layout:'list'}}})
+    const presentation=(await student(p)).project.data.presentation
+    assert.deepEqual(presentation.modules,['overview','tasks'])
+    assert.equal(presentation.taskDetail,'guided')
+    assert.equal(presentation.layout,'list')
+    const phase=initial.records.find(r=>r.type==='phase')
+    const record=(type,data)=>student(p+'/records',{method:'POST',status:201,body:{type,data}})
+    const milestone=await record('milestone',{title:'Probemessung',date:'2027-01-08',phase:phase.id})
+    const task=await record('task',{title:'Auswertung',assignees:[s.id,t.id],status:'open',start:'2027-01-03',end:'2027-01-08',phase:phase.id,milestone:milestone.id})
+    const ctl=new AbortController()
+    const stream=await teacher('/updates',{raw:true,signal:ctl.signal})
+    const reader=stream.body.getReader()
+    assert.match(Buffer.from((await reader.read()).value).toString(),new RegExp(id))
+    const action=teacher(p+'/records/'+task.id,{method:'PUT',body:{version:task.version,data:{...task.data,status:'working',end:'2027-01-09'}}})
+    await action
+    let event
+    do {event=Buffer.from((await reader.read()).value).toString()} while(!event.includes('event: update'))
+    ctl.abort()
+    assert.match(event,new RegExp(id))
+    await student(p+'/records/'+task.id,{method:'PUT',status:409,body:{version:task.version,data:{...task.data,status:'done'}}})
+    const visible=(await student(p)).records.find(r=>r.id===task.id)
+    assert.equal(visible.data.status,'working')
+    assert.equal(visible.data.end,'2027-01-09')
+    await record('event',{title:'Teamtreffen',date:'2027-01-07',time:'17:00',rrule:'FREQ=WEEKLY'})
+    const source=await record('source',{title:'Projektquelle',type:'Fachartikel',url:'https://example.org/paper'})
+    const experiment=await record('experiment',{title:'Testreihe',links:[source.id]})
+    const journal=await record('journal',{title:'Eingangsmessung',blocks:[{type:'Formel',text:'x^2'}],links:[experiment.id]})
+    await record('dataset',{title:'Messwerte',columns:[{name:'Zeit',unit:'s'},{name:'Abstand',unit:'m'}],rows:[['0','1,2'],['1','2,4']],links:[experiment.id]})
+    await teacher(p+'/records/'+journal.id,{method:'PUT',body:{version:1,data:{...journal.data,title:'Überarbeitete Messung'}}})
+    assert.equal((await student(p+'/records/'+journal.id+'/history'))[0].data.title,'Eingangsmessung')
+    await teacher(p+'/records',{method:'POST',status:201,body:{type:'comment',data:{title:'Rückmeldung',target:journal.id,body:'@Schülerin Bitte Einheit angeben.'}}})
+    const upload=new FormData()
+    upload.append('file',new Blob(['demo fits raw']), 'demo.fits')
+    const file=await student(p+'/files',{method:'POST',status:201,body:upload})
+    assert.equal(await (await teacher(p+'/files/'+file.id,{raw:true})).text(),'demo fits raw')
+    await outsider(p+'/files/'+file.id,{status:404})
+    await publicClient(p+'/files/'+file.id,{status:401})
+    const currentJournal=(await student(p)).records.find(r=>r.id===journal.id)
+    await student(p+'/records/'+journal.id,{method:'PUT',body:{version:currentJournal.version,data:{...currentJournal.data,links:[experiment.id,file.id]}}})
+    const diaryZip=unzipSync(new Uint8Array(await (await student(p+'/journal-export',{raw:true})).arrayBuffer()))
+    assert.match(strFromU8(diaryZip['Forschungstagebuch.md']),/Überarbeitete Messung/)
+    assert.equal(strFromU8(diaryZip['anhaenge/'+file.id+'/demo.fits']),'demo fits raw')
+    await outsider(p+'/journal-export',{status:404})
+    const response=await teacher(p+'/export',{raw:true})
+    const zip=unzipSync(new Uint8Array(await response.arrayBuffer()))
+    assert.equal(strFromU8(zip['dateien/'+file.id+'/demo.fits']),'demo fits raw')
+    assert.equal(JSON.parse(strFromU8(zip['projekt.json'])).project.id,id)
+    const copy=await teacher(p+'/copy',{method:'POST',body:{title:'Projektkopie'}})
+    const copiedRecords=(await teacher('/projects/'+copy.id)).records
+    const copiedFile=copiedRecords.find(r=>r.type==='file')
+    const copiedExperiment=copiedRecords.find(r=>r.type==='experiment')
+    assert.notEqual(copiedFile.id,file.id)
+    assert.equal(await (await teacher('/projects/'+copy.id+'/files/'+copiedFile.id,{raw:true})).text(),'demo fits raw')
+    assert.equal(copiedRecords.find(r=>r.type==='journal').data.links[0],copiedExperiment.id)
+    await student('/projects/'+copy.id,{status:404})
+    const backup=await admin('/admin/backup',{method:'POST',body:{}})
+    const backupFile=new Uint8Array(await (await admin('/admin/backup/'+backup.name,{raw:true})).arrayBuffer())
+    assert.match(Buffer.from(backupFile.subarray(0,16)).toString(),/^SQLite format 3/)
+    await stop()
+    await start()
+    assert.equal((await student(p)).records.find(r=>r.id===task.id).data.end,'2027-01-09')
+    assert.equal(await (await student(p+'/files/'+file.id,{raw:true})).text(),'demo fits raw')
+    await teacher(p+'/members/'+s.id,{method:'DELETE'})
+    await student(p,{status:404})
+  } finally {await stop();await rm(folder,{recursive:true,force:true})}
+})
+
+test('Admin-Ersteinrichtung und einmaliger Rücksetzlink per E-Mail', {timeout:15000}, async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'jufo-recovery-'))
+  const listener=await port()
+  const address='recovery@example.org'
+  const initial='erste-passphrase-123'
+  const replacement='neue-passphrase-456'
+  const capture=join(folder,'mail.json')
+  const env={...process.env,ADMIN_USERNAME:'admin',ADMIN_PASSWORD:'',ADMIN_RECOVERY_EMAIL:address,
+    PUBLIC_ORIGIN:'https://jufo.example.org',MAIL_FROM:'sender@example.org',DATA_DIR:folder,
+    PORT:String(listener),HOST:'127.0.0.1',BACKUP_INTERVAL_HOURS:'0',PATH:folder+delimiter+process.env.PATH}
+  await writeFile(join(folder,'php'), `#!${process.execPath}
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(capture)}, fs.readFileSync(0));
+`, {mode:0o700})
+  let proc
+  try{
+    const bootstrap=spawn(process.execPath,['server/index.mjs','--setup-admin'],{env})
+    bootstrap.stdin.end(initial)
+    assert.equal((await once(bootstrap,'exit'))[0],0)
+    proc=spawn(process.execPath,['server/index.mjs'],{env,stdio:['ignore','pipe','inherit']})
+    await once(proc.stdout,'data')
+    async function call(path,{body,cookie,status=200}={}){
+      const response=await fetch('http://127.0.0.1:'+listener+'/api'+path,{
+        method:body?'POST':'GET',
+        headers:{'X-JuFo-Request':'1','Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},
+        body:body&&JSON.stringify(body)
+      })
+      const data=await response.json()
+      assert.equal(response.status,status,JSON.stringify(data))
+      return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]}
+    }
+    const {cookie}=await call('/login',{body:{username:'admin',password:initial}})
+    const wrong=await call('/password-reset/request',{body:{email:'unbekannt@example.org'}})
+    await assert.rejects(readFile(capture),{code:'ENOENT'})
+    const right=await call('/password-reset/request',{body:{email:address}})
+    assert.deepEqual(wrong.data,right.data)
+    assert.deepEqual(right.data,{})
+    let message
+    for(let attempt=0;attempt<30&&!message;attempt++){
+      try{message=JSON.parse(await readFile(capture,'utf8'))}
+      catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;await setTimeout(30)}
+    }
+    assert.equal(message?.to,address)
+    assert.equal(message?.from,'sender@example.org')
+    const link=new URL(message.link)
+    assert.equal(link.origin,'https://jufo.example.org')
+    assert.equal(link.search,'')
+    const token=new URLSearchParams(link.hash.slice(1)).get('passwort')
+    assert.match(token,/^[a-f0-9]{64}$/)
+    const database=new DatabaseSync(join(folder,'workspace.sqlite'),{readOnly:true})
+    try{
+      const row=database.prepare('SELECT token_hash,expires FROM password_resets').get()
+      assert.notEqual(row.token_hash,token)
+      assert.ok(row.expires>Date.now())
+      assert.ok(row.expires<=Date.now()+30*60_000)
+    }finally{database.close()}
+    await call('/password-reset/confirm',{body:{token,password:replacement}})
+    await call('/password-reset/confirm',{body:{token,password:initial},status:400})
+    await call('/me',{cookie,status:401})
+    await call('/login',{body:{username:'admin',password:initial},status:401})
+    await call('/login',{body:{username:'admin',password:replacement}})
+  }finally{
+    if(proc?.exitCode===null){const exit=once(proc,'exit');proc.kill();await exit}
+    await rm(folder,{force:true,recursive:true})
+  }
+})

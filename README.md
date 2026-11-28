@@ -1,0 +1,55 @@
+# JuFo Workspace
+
+Selbst hostbarer, deutschsprachiger Arbeitsbereich für Jugend forscht und andere schulische Forschungsprojekte. Eine neue Installation startet mit einem Administrationskonto und einem leeren Projektbereich.
+
+## Auf Ubuntu mit Docker Compose betreiben
+
+Die [Anleitung für den V-Server](ANLEITUNG_VSERVER.md) führt vom privaten GitHub-Repository bis zu HTTPS und dem Mailtest. Der Installer fragt das Admin-Passwort und eine Wiederherstellungsadresse ab. Passwörter werden mit individuellem Salt mittels scrypt abgeleitet.
+
+1. Melde dich als Administrator an. Lege unter **Administration → Konto** ein Lehrkraftkonto mit individuellem Startpasswort an.
+2. Die Lehrkraft erstellt ein Projekt und erzeugt im Modul **Team** einen Einladungslink. Schülerinnen und Schüler registrieren sich über den Link mit Anzeigename, Benutzername und Passwort. Bestehende Konten verwenden **Code eingeben**.
+3. Lege für eine weitere Lehrkraft zuerst ein freigeschaltetes Konto an. Die betreuende Lehrkraft erstellt danach eine Einladung für Lehrkräfte.
+4. Das Administrationskonto kann über **Passwort vergessen?** mit der bei der Installation hinterlegten E-Mail-Adresse wiederhergestellt werden. Für Lehrkraft- und Schülerkonten kann die Administration unter **Konten → Bearbeiten** ein neues Passwort setzen.
+
+### Betrieb und Sicherungen
+
+- Persistente Daten einschließlich Anhängen befinden sich im Volume `workspace-data`. SQLite läuft im WAL-Modus und die Anwendung führt die versionierten Migrationen beim Start aus. Die Bereitstellung ist für **eine Workspace-Instanz** mit lokalem persistentem Speicher ausgelegt.
+- Online-Sicherungen der vollständigen Datenbank werden bei der Initialisierung und standardmäßig alle 24 Stunden erstellt. Die letzten 14 bleiben erhalten. Unter **Administration → Sicherungen** kannst du zusätzlich eine Sicherung anlegen und herunterladen. Speichere Kopien geschützt außerhalb des Servers. Sicherungen enthalten auch Konten und Projektdateien und sind entsprechend vertraulich.
+- Zur Wiederherstellung stoppe Workspace mit `docker compose stop workspace`. Prüfe und sichere die aktuelle Datenbank einschließlich etwaiger WAL-Dateien separat. Setze im Volume die gewünschte Sicherung als `/data/workspace.sqlite` ein und entferne ausschließlich die zur ersetzten Datenbank gehörenden `workspace.sqlite-wal` und `workspace.sqlite-shm`, sofern vorhanden. Prüfe, dass UID 1000 die Datei sowie das Datenverzeichnis lesen und schreiben kann. Starte dann `docker compose up -d` und prüfe einen projektbezogenen Export und Download. Die vorhandene Installation kann vorab in einem separaten Testvolume wiederhergestellt werden.
+- Der PWA-Startbildschirm und die Offline-Meldung sind verfügbar. Projektinhalte, Downloads und Anmeldedaten werden vom Service Worker nicht offline gespeichert.
+- Kontoexport und Kontolöschung sind unter **Mein Konto** erreichbar. Bei einer Kontolöschung bleiben gemeinsame Projektinhalte mit entferntem Kontobezug erhalten. Das Team kann Inhalt mit personenbezogenen Angaben zusätzlich bearbeiten oder löschen. Beim Löschkonzept der Schule auch Sitzungen, Sicherungen, heruntergeladene Exporte und Freitextinhalte berücksichtigen.
+- Für den Betrieb gelten Schulfreigabe, Zugriffs- und Löschkonzept sowie regelmäßige Aktualisierungen. Die enthaltenen Prüfungen sind Funktions- und Berechtigungstests.
+
+## Werkzeuge und Austauschformate
+
+| Bereich | Umsetzung |
+| --- | --- |
+| Projektleitung | Projektübersicht, Portfolio, projektübergreifende Termine und Aufgaben, Vorlagen, Kopien, Archiv und ZIP-Export |
+| Projektplanung | Kanban und Liste, Drag-and-drop mit Statusauswahl als Alternative, Kalender, Zeitplan, Meilensteine, Aufgabenabhängigkeiten, Zeitplan als CSV |
+| Kalender | Tag, Woche, Monat, 90-Tage-Liste, ICS-Import/-Export, einfache Wiederholung sowie importierte RRULEs, Erinnerungen in der geöffneten Kalenderansicht und als ICS-Alarm |
+| Wissenschaft | Blockeditor mit Markdown, Tabellen, LaTeX und Kamera-Upload, Versionen, Quellenverzeichnis, Experimente, Messreihen, CSV, Diagramme mit Fehlerbalken, linearer und quadratischer Regression, PNG-Export |
+| Dateien | Ordner, Suche, Umbenennen, Verschieben, Bildvorschau, PDF im Browser und Rohdaten einschließlich FITS |
+| Zusammenarbeit | Server-Sent Events, Kommentare und Teamnachrichten, Erwähnungen per `@Anzeigename`, Benachrichtigungen, Konflikthinweis bei konkurrierender Änderung desselben Eintrags |
+| Exporte | Projektdaten inkl. Dateien als ZIP, Tagebuch inkl. eingebundener Dateien und Versionen als ZIP, Forschungsbericht und Quellenverzeichnis als Markdown |
+
+Archivierte Projekte bleiben lesbar und können von der Betreuung wieder aktiviert werden. Ein Projektexport oder Tagebuchexport ist auf insgesamt 150 MB an Anhängen begrenzt. Dateien lassen sich auch einzeln laden. Das Diagramm wird aus der aktuellen Tabellenansicht berechnet. Diagrammeinstellungen gelten für die aktuelle Editor-Sitzung.
+
+## OneNote und Microsoft 365
+
+Unter **OneNote → OneNote-Link** kann die Gruppe in OneNote erzeugte Freigabelinks zu einem Notizbuch, Abschnitt oder einer Seite speichern. Aufgaben und Experimente können diese Einträge referenzieren und direkt öffnen. Die Zugriffsrechte werden weiterhin in Microsoft 365 verwaltet.
+
+Microsoft Graph unterstützt OneNote mit delegierten Berechtigungen eines angemeldeten Benutzers. Für eine spätere Erweiterung umfasst der empfohlene Ablauf eine Entra-Appregistrierung im Schultenant, eine serverseitige Authorization-Code-Anbindung mit PKCE, eine getrennte Zuordnung über `tid` und `oid` zum bestehenden lokalen Konto und gesonderte Zustimmung zu `Notes.Read` bzw. `Notes.ReadWrite`. Anschließend können Notizbuch-, Abschnitts- und Seiten-IDs zusätzlich zu den Links gespeichert und über die delegierten Endpunkte unter `/me/onenote` aufgelöst werden. App-only-Authentifizierung ist für diese API laut Microsoft nicht verfügbar. Die Implementierung enthält derzeit Linkintegration. Entra-Anmeldung und Graph-Aufrufe benötigen eine separate Umsetzung und einen freigegebenen Schultenant.
+
+- [Microsoft Learn – OneNote REST API](https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview)
+- [Microsoft Learn – Graph-Berechtigungen](https://learn.microsoft.com/en-us/graph/permissions-reference)
+
+## Entwicklung und Tests
+
+- `npm run build` baut die produktive Oberfläche.
+- `npm test` startet einen isolierten Server mit temporärer Datenbank. Geprüft werden Rollen, Einladungen, Projekttrennung, Dateizugriffe, Versionskonflikte, Synchronisierung, Neustart, Export und Sicherung.
+- Für den Browser-Test zusätzlich Chromium installieren, z. B. mit `npx playwright-core install chromium --only-shell`. Führe nach dem Build `node tests/browser.mjs` aus. Alternativ übergib `CHROMIUM_PATH` zu einer vorhandenen Chromium-Binärdatei. Der Test verwendet Port 4173, bei Bedarf über `TEST_PORT` ändern.
+- `server/database.mjs` enthält Datenhaltung und Migrationen. `server/index.mjs` setzt Anmeldung, Rollen und die REST-Endpunkte unter `/api` um. UI-Module und gemeinsame Komponenten liegen unter `src`.
+
+## Abhängigkeiten und Lizenzen
+
+Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten verwenden MIT (u. a. React, Express, Chart.js, Multer und KaTeX), ISC (Lucide), MPL-2.0 (ical.js, unverändert) und OFL-1.1 (Inter). Busboy und Streamsearch liefern MIT-Lizenztexte in ihren Paketen. Alle eingesetzten Funktionen sind lokal verfügbar und setzen keinen kostenpflichtigen Cloud-Dienst voraus. Die Lizenztexte, Paketversionen und Links zu den konkreten Quellpaketen sind unter `public/third-party-licenses.txt` gesammelt. Im laufenden Workspace sind sie unter `/third-party-licenses.txt` abrufbar.

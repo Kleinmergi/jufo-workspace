@@ -1,0 +1,626 @@
+import express from 'express'
+import helmet from 'helmet'
+import { rateLimit } from 'express-rate-limit'
+import multer from 'multer'
+import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import { join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { zipSync, strToU8 } from 'fflate'
+import ICAL from 'ical.js'
+import { get, all, run, transaction, now, unpack, insertRecord, note, backupList, backupPath, saveBackup, storageSize } from './database.mjs'
+import { defaultColumns, seedStructure } from './seed.mjs'
+
+import { normalizePresentation } from './presentation.mjs'
+import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
+
+const app = express()
+const derive = promisify(scrypt)
+const secure = process.env.SECURE_COOKIES !== '0'
+const sessionLifetime = 7 * 86400_000
+const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','folder','file','onenote','report','comment','message'])
+const templateTypes = new Set(['phase','task','milestone','report'])
+const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
+const bad=(status,message)=>{throw Object.assign(new Error(message),{status})}
+const string=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
+const hash=value=>createHash('sha256').update(value).digest('hex')
+const cookie=(req)=>req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith('jufo='))?.slice(5)
+const account=(username)=>get('SELECT * FROM users WHERE username=?',string(username,64).toLowerCase())
+const profile=({id,username,name,role,enabled})=>({id,username,name,role,enabled:!!enabled})
+const loginGuard=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Zu viele Anmeldeversuche. Versuche es später erneut.'}})
+if(process.env.TRUST_PROXY === '1') app.set('trust proxy',1)
+app.disable('x-powered-by')
+app.use(helmet({strictTransportSecurity:secure?undefined:false,contentSecurityPolicy:{directives:{
+  defaultSrc:["'self'"],imgSrc:["'self'",'blob:','data:'],styleSrc:["'self'","'unsafe-inline'"],upgradeInsecureRequests:null
+}}}))
+app.use('/api',(req,res,next)=>{
+  res.set('Cache-Control','no-store')
+  if(!['GET','HEAD'].includes(req.method) && (req.get('X-JuFo-Request')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')) return next(Object.assign(new Error('Anfrage abgelehnt.'),{status:403}))
+  next()
+})
+app.use('/api',express.json({limit:'3mb'}))
+async function password(value){
+  if(typeof value!=='string'||value.length<12||value.length>200) bad(400,'Das Passwort muss 12–200 Zeichen lang sein.')
+  const salt=randomBytes(16).toString('hex')
+  return salt+':'+(await derive(value,salt,64)).toString('hex')
+}
+async function verify(value,encoded){
+  if(typeof value!=='string'||value.length>200) return false
+  const [salt,expected] = (encoded || '00000000000000000000000000000000:'+ '0'.repeat(128)).split(':')
+  return timingSafeEqual(await derive(value,salt,64),Buffer.from(expected,'hex')) && !!encoded
+}
+async function makeUser({username,name,secret,role}){
+  username=string(username,64).toLowerCase()
+  name=string(name,90)
+  if(!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)||!name) bad(400,'Anzeigename und Benutzername (3–64 Zeichen, a–z, 0–9, Punkt, Bindestrich oder Unterstrich) sind erforderlich.')
+  const encoded=await password(secret), id=randomUUID()
+  if(account(username)) bad(409,'Dieser Benutzername ist bereits vergeben.')
+  run('INSERT INTO users(id,username,name,password,role) VALUES(?,?,?,?,?)',id,username,name,encoded,role)
+  return account(username)
+}
+function makeSession(res,user,extra={}){
+  const token=randomBytes(32).toString('hex')
+  run('DELETE FROM sessions WHERE expires<?',Date.now())
+  run('INSERT INTO sessions VALUES(?,?,?)',hash(token),user.id,Date.now()+sessionLifetime)
+  res.cookie('jufo',token,{secure,httpOnly:true,sameSite:'strict',maxAge:sessionLifetime,path:'/'})
+  res.json({...profile(user),...extra})
+}
+function session(req){
+  const token=cookie(req)
+  if(!token) return undefined
+  return get('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.enabled=1',hash(token),Date.now())
+}
+function projectAccess(pid,user,teacher=false){
+  const project=unpack(get('SELECT p.* FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=? AND m.user_id=?',pid,user.id))
+  if(!project) bad(404,'Projekt nicht gefunden.')
+  if(teacher&&user.role==='student') bad(403,'Diese Funktion ist betreuenden Lehrkräften vorbehalten.')
+  return project
+}
+function writable(project){if(project.data.archived) bad(409,'Dieses Projekt ist archiviert.')}
+function admin(req,res,next){if(req.user.role!=='admin') bad(403,'Administrationsrechte erforderlich.');next()}
+function teacher(req,res,next){if(req.user.role==='student') bad(403,'Lehrkraftkonto erforderlich.');next()}
+const projectRoute=(req,res,next)=>{req.project=projectAccess(req.params.pid,req.user);next()}
+const uploadMB=()=>Number(get("SELECT value FROM settings WHERE key='uploadMB'")?.value || 20)
+function createProject(user,data,fill){
+  const pid=randomUUID()
+  run('INSERT INTO projects(id,data,updated) VALUES(?,?,?)',pid,JSON.stringify(data),now())
+  run('INSERT INTO members VALUES(?,?)',pid,user)
+  fill?.((type,d)=>insertRecord(pid,type,d,user))
+  note(pid,user,'erstellt',data.title)
+  return pid
+}
+const bootstrap = process.argv.includes('--setup-admin')
+const bootstrapPassword = bootstrap ? readFileSync(0, 'utf8') : process.env.ADMIN_PASSWORD
+const existingAdmin = get("SELECT id FROM users WHERE role='admin'")
+if(bootstrap && existingAdmin){
+  console.error('Ein Administrationskonto existiert bereits. Das Passwort wurde nicht verändert.')
+  process.exit(0)
+}
+if(bootstrapPassword && !existingAdmin){
+  await makeUser({username:process.env.ADMIN_USERNAME||'admin',name:'Administration',secret:bootstrapPassword,role:'admin'})
+}
+if(!get("SELECT id FROM users WHERE role='admin'")) throw new Error('Richte das erste Administrationskonto mit ./install.sh ein.')
+if(bootstrap){
+  console.log('Administrationskonto angelegt.')
+  process.exit(0)
+}
+if(process.env.BACKUP_INTERVAL_HOURS!=='0'){
+  const interval=Math.max(1,Number(process.env.BACKUP_INTERVAL_HOURS)||24)*3600_000
+  if(!backupList().length) await saveBackup()
+  setInterval(()=>saveBackup().catch(err=>console.error('Backup fehlgeschlagen',err.message)),interval).unref()
+}
+
+app.get('/api/config',(req,res)=>res.json({demo:false,passwordRecovery:!!recovery}))
+app.post('/api/login',loginGuard,async(req,res)=>{
+  const user=account(req.body.username)
+  const valid = await verify(req.body.password,user?.password)
+  const current = account(req.body.username)
+  if(!valid||!current?.enabled||current.id!==user.id||current.password!==user.password) bad(401,'Benutzername oder Passwort ist ungültig.')
+  makeSession(res,current)
+})
+function invite(code){
+  const item=get('SELECT i.*,p.data FROM invites i JOIN projects p ON p.id=i.project_id WHERE i.token=? AND i.expires>?',hash(string(code,100).toLowerCase()),Date.now())
+  if(!item || JSON.parse(item.data).archived) bad(404,'Dieser Einladungscode ist ungültig oder abgelaufen.')
+  return item
+}
+app.post('/api/register',loginGuard,async(req,res)=>{
+  const item=invite(req.body.code)
+  if(item.role!=='student') bad(403,'Für diese Einladung ist ein bereits freigeschaltetes Lehrkraftkonto erforderlich.')
+  const username=string(req.body.username,64).toLowerCase(), name=string(req.body.name,90)
+  if(!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)||!name) bad(400,'Anzeigename und gültigen Benutzernamen eingeben.')
+  const encoded=await password(req.body.password)
+  const user=transaction(()=>{
+    const current=invite(req.body.code)
+    if(account(username)) bad(409,'Dieser Benutzername ist bereits vergeben.')
+    const id=randomUUID()
+    run('INSERT INTO users(id,username,name,password,role) VALUES(?,?,?,?,?)',id,username,name,encoded,'student')
+    run('INSERT INTO members VALUES(?,?)',current.project_id,id)
+    note(current.project_id,id,'beigetreten',name)
+    return account(username)
+  })
+  makeSession(res,user,{projectId:item.project_id})
+})
+const resetGuard = rateLimit({windowMs:15*60_000,limit:8,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Zu viele Anfragen. Versuche es später erneut.'}})
+const resetLifetime = 30*60_000
+const resetCooldown = 2*60_000
+const recoveryAccount = () => account(recovery?.username)
+const recoveryHash = token => hash(recovery.email+'\n'+token)
+
+app.post('/api/password-reset/request',resetGuard,(req,res)=>{
+  if(!recovery) bad(503,'Die Passwort-Wiederherstellung ist auf diesem Server nicht eingerichtet.')
+  res.json({})
+  if(string(req.body?.email,254).toLowerCase()!==recovery.email.toLowerCase()) return
+  const user = recoveryAccount()
+  if(user?.role!=='admin'||!user.enabled) return
+  const previous = get('SELECT expires FROM password_resets WHERE user_id=?',user.id)
+  if(previous && previous.expires>Date.now()+resetLifetime-resetCooldown) return
+
+  const token = randomBytes(32).toString('hex')
+  const tokenHash = recoveryHash(token)
+  run('INSERT OR REPLACE INTO password_resets VALUES(?,?,?)',user.id,tokenHash,Date.now()+resetLifetime)
+  const link = new URL('/',recovery.origin)
+  link.hash = 'passwort='+token
+  void sendRecoveryMail(link.href).catch(()=>{
+    run('DELETE FROM password_resets WHERE token_hash=?',tokenHash)
+    console.error('JuFo: Wiederherstellungs-E-Mail fehlgeschlagen. Prüfe die SMTP-Konfiguration.')
+  })
+})
+app.post('/api/password-reset/confirm',resetGuard,async(req,res)=>{
+  const token = req.body?.token
+  const user = recoveryAccount()
+  if(!recovery||user?.role!=='admin'||!user.enabled||typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)) bad(400,'Der Link ist ungültig oder abgelaufen.')
+  const tokenHash = recoveryHash(token)
+  if(!get('SELECT 1 FROM password_resets WHERE user_id=? AND token_hash=? AND expires>?',user.id,tokenHash,Date.now())) bad(400,'Der Link ist ungültig oder abgelaufen.')
+  const encoded = await password(req.body.password)
+  transaction(()=>{
+    const current = recoveryAccount()
+    if(current?.id!==user.id||current.role!=='admin'||!current.enabled) bad(400,'Der Link ist ungültig oder abgelaufen.')
+    const consumed = run('DELETE FROM password_resets WHERE user_id=? AND token_hash=? AND expires>?',user.id,tokenHash,Date.now())
+    if(!consumed.changes) bad(400,'Der Link ist ungültig oder abgelaufen.')
+    run('UPDATE users SET password=? WHERE id=?',encoded,user.id)
+    run('DELETE FROM sessions WHERE user_id=?',user.id)
+  })
+  res.json({})
+})
+app.use('/api',(req,res,next)=>{req.user=session(req);if(!req.user) bad(401,'Bitte melde dich an.');next()})
+app.get('/api/me',(req,res)=>res.json(profile(req.user)))
+app.post('/api/logout',(req,res)=>{
+  run('DELETE FROM sessions WHERE token=?',hash(cookie(req)))
+  res.clearCookie('jufo',{secure,httpOnly:true,sameSite:'strict',path:'/'})
+  res.json({})
+})
+app.put('/api/me/password',loginGuard,async(req,res)=>{
+  if(!await verify(req.body.current,req.user.password)) bad(401,'Das aktuelle Passwort stimmt nicht.')
+  const encoded=await password(req.body.password)
+  transaction(()=>{
+    const changed = run('UPDATE users SET password=? WHERE id=? AND password=? AND enabled=1',encoded,req.user.id,req.user.password)
+    if(!changed.changes) bad(409,'Das Konto wurde geändert. Melde dich erneut an.')
+    run('DELETE FROM password_resets WHERE user_id=?',req.user.id)
+    run('DELETE FROM sessions WHERE user_id=? AND token<>?',req.user.id,hash(cookie(req)))
+  })
+  res.json({})
+})
+app.get('/api/me/export',(req,res)=>{
+  const id=req.user.id
+  res.attachment('meine-daten.json').json({account:profile(req.user),memberships:all('SELECT project_id FROM members WHERE user_id=?',id),entries:all('SELECT * FROM records WHERE author=?',id).map(unpack),activity:all('SELECT * FROM activity WHERE actor=?',id)})
+})
+app.delete('/api/me',loginGuard,async(req,res)=>{
+  if(req.user.role==='admin') bad(403,'Dieses Konto muss bestehen bleiben.')
+  if(!await verify(req.body.password,req.user.password)) bad(401,'Das Passwort stimmt nicht.')
+  deleteUser(req.user.id)
+  res.clearCookie('jufo',{secure,httpOnly:true,sameSite:'strict',path:'/'})
+  res.json({})
+})
+function deleteUser(id){
+  if(get(`SELECT 1 FROM members mine WHERE user_id=? AND NOT EXISTS(
+    SELECT 1 FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=mine.project_id AND u.id<>? AND u.role IN ('teacher','admin') AND u.enabled=1)`,id,id)) bad(409,'Übertrage die Projektbetreuung zuerst an eine weitere aktive Lehrkraft.')
+  run('DELETE FROM users WHERE id=?',id)
+}
+
+app.get('/api/projects',(req,res)=>{
+  const projects=all('SELECT p.* FROM projects p JOIN members m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.updated DESC',req.user.id).map(unpack)
+  const summary=all(`SELECT r.id,r.project_id,r.type,r.data,r.version,r.updated,r.author FROM records r JOIN members m ON m.project_id=r.project_id WHERE m.user_id=? AND r.type IN ('task','event','milestone')`,req.user.id).map(unpack)
+  const members=all(`SELECT m.project_id,u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id IN (SELECT project_id FROM members WHERE user_id=?)`,req.user.id)
+  res.json({projects,summary,members})
+})
+app.get('/api/templates',teacher,(req,res)=>res.json(all('SELECT id,name FROM templates WHERE owner=? ORDER BY name',req.user.id)))
+app.delete('/api/templates/:id',teacher,(req,res)=>{
+  run('DELETE FROM templates WHERE owner=? AND id=?',req.user.id,req.params.id);res.json({})
+})
+function shapeProject(body,old={}){
+  const title=string(body.title,300)
+  if(!title) bad(400,'Ein Projekttitel ist erforderlich.')
+  const columns=Array.isArray(body.columns)?body.columns.slice(0,16).map(x=>({id:string(x.id,70),label:string(x.label,60)})):old.columns||defaultColumns
+  if(columns.some(x=>!x.id||!x.label)||new Set(columns.map(x=>x.id)).size!==columns.length||!columns.some(x=>x.id==='open')||!columns.some(x=>x.id==='done')) bad(400,'Die Spalten Offen und Erledigt sowie eindeutige Spalten sind erforderlich.')
+  return {...old,title,shortTitle:string(body.shortTitle,90),field:string(body.field,80),year:Number(body.year)||new Date().getFullYear(),grade:string(body.grade,24),goal:string(body.goal,1800),columns,presentation:normalizePresentation(body.presentation??old.presentation,old.demo?'research':'advanced')}
+}
+function copyRecords(records, add, {structureOnly=true}={}) {
+  const ids=new Map()
+  for(const item of records) ids.set(item.id,add(item.type,{...item.data}).id)
+  for(const item of records) {
+    const data=structuredClone(item.data)
+    for(const key of ['links','dependencies','assignees']) if(Array.isArray(data[key])) data[key]=data[key].filter(id=>ids.has(id)).map(id=>ids.get(id))
+    for(const key of ['phase','milestone','folder','target']) if(key in data) data[key]=ids.get(data[key])||''
+    for(const block of data.blocks||[]) if(block.file)block.file=ids.get(block.file)||''
+    if(item.type==='task'&&structureOnly) Object.assign(data,{status:'open',progress:0,checklist:(data.checklist||[]).map(x=>({...x,done:false}))})
+    if(item.type==='milestone'&&structureOnly) data.done=false
+    if(item.type==='file')run('INSERT INTO blobs SELECT ?,data FROM blobs WHERE record_id=?',ids.get(item.id),item.id)
+    run('UPDATE records SET data=? WHERE id=?',JSON.stringify(data),ids.get(item.id))
+  }
+}
+app.post('/api/projects',teacher,(req,res)=>{
+  const body=req.body, data=shapeProject(body)
+  const template=body.template&&get('SELECT data FROM templates WHERE id=? AND owner=?',body.template,req.user.id)
+  if(body.template&&!template) bad(404,'Vorlage nicht gefunden.')
+  const pid=transaction(()=>createProject(req.user.id,data,add=>{
+    if(template) copyRecords(JSON.parse(template.data),add)
+    else seedStructure(add,body.structure!==false)
+  }))
+  res.status(201).json({id:pid})
+})
+app.post('/api/join',loginGuard,(req,res)=>{
+  const result=transaction(()=>{
+    const item=invite(req.body.code)
+    if(item.role==='teacher'&&req.user.role==='student') bad(403,'Ein freigeschaltetes Lehrkraftkonto ist erforderlich.')
+    if(item.role==='student'&&req.user.role!=='student') bad(403,'Verwende einen Einladungscode für betreuende Lehrkräfte.')
+    if(run('INSERT OR IGNORE INTO members VALUES(?,?)',item.project_id,req.user.id).changes) note(item.project_id,req.user.id,'beigetreten',req.user.name)
+    return item.project_id
+  })
+  res.json({id:result})
+})
+app.get('/api/projects/:pid',projectRoute,(req,res)=>{
+  const pid=req.project.id
+  const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? AND u.enabled=1 ORDER BY u.name',pid)
+  const activity=all('SELECT a.*,u.name FROM activity a LEFT JOIN users u ON u.id=a.actor WHERE a.project_id=? ORDER BY seq DESC LIMIT 100',pid)
+  const seen=get('SELECT seq FROM seen WHERE project_id=? AND user_id=?',pid,req.user.id)?.seq||0
+  res.json({project:req.project,records:all('SELECT * FROM records WHERE project_id=? ORDER BY created,id',pid).map(unpack),members,activity,seen,uploadMB:uploadMB()})
+})
+function updateProject(project,user,data,version){
+  transaction(()=>{
+    for(const task of all("SELECT data FROM records WHERE project_id=? AND type='task'",project.id).map(unpack)){
+      if(task.data.status&&!data.columns.some(x=>x.id===task.data.status)) bad(409,'Verschiebe zuerst alle Aufgaben aus der zu löschenden Spalte.')
+    }
+    const result=run('UPDATE projects SET data=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(data),now(),project.id,Number(version)||0)
+    if(!result.changes) bad(409,'Das Projekt wurde zwischenzeitlich geändert. Lade es neu.')
+    note(project.id,user.id,'bearbeitet',data.title)
+  })
+}
+app.put('/api/projects/:pid',teacher,projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  const data={...shapeProject(body,project.data),archived:!!body.archived}
+  updateProject(project,user,data,body.version)
+  res.json({})
+})
+app.put('/api/projects/:pid/presentation',teacher,projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  updateProject(project,user,{...project.data,presentation:normalizePresentation(body.presentation)},body.version)
+  res.json({})
+})
+app.put('/api/projects/:pid/columns',projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  writable(project)
+  const {columns}=shapeProject({...project.data,columns:body.columns},project.data)
+  updateProject(project,user,{...project.data,columns},body.version)
+  res.json({})
+})
+app.post('/api/projects/:pid/copy',teacher,projectRoute,(req,res)=>{
+  const data={...req.project.data,title:string(req.body.title,300)||req.project.data.title+' (Kopie)',shortTitle:'',archived:false}
+  const structureOnly=req.body.structureOnly===true
+  const records=all('SELECT * FROM records WHERE project_id=?',req.project.id).map(unpack).filter(x=>structureOnly?templateTypes.has(x.type):!['message','comment'].includes(x.type))
+  const id=transaction(()=>createProject(req.user.id,data,add=>copyRecords(records,add,{structureOnly})))
+  res.json({id})
+})
+app.post('/api/projects/:pid/template',teacher,projectRoute,(req,res)=>{
+  const name=string(req.body.name)
+  if(!name) bad(400,'Ein Vorlagenname ist erforderlich.')
+  const records=all('SELECT id,type,data FROM records WHERE project_id=?',req.project.id).map(unpack).filter(x=>templateTypes.has(x.type))
+  run('INSERT INTO templates VALUES(?,?,?,?)',randomUUID(),req.user.id,name,JSON.stringify(records))
+  res.json({})
+})
+app.post('/api/projects/:pid/invites',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  const code=randomBytes(12).toString('hex')
+  const days=Math.min(30,Math.max(1,Number(req.body.days)||7))
+  const expires=Date.now()+days*86400_000
+  run('INSERT INTO invites VALUES(?,?,?,?)',hash(code),req.project.id,expires,req.body.role==='teacher'?'teacher':'student')
+  res.json({code,expires})
+})
+app.delete('/api/projects/:pid/invites',teacher,projectRoute,(req,res)=>{
+  run('DELETE FROM invites WHERE project_id=?',req.project.id);res.json({})
+})
+app.delete('/api/projects/:pid/members/:id',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  if(req.params.id===req.user.id) bad(400,'Entferne dein eigenes Konto über eine weitere betreuende Lehrkraft.')
+  transaction(()=>{
+    const member=get('SELECT name FROM users WHERE id=?',req.params.id)
+    if(run('DELETE FROM members WHERE project_id=? AND user_id=?',req.project.id,req.params.id).changes) note(req.project.id,req.user.id,'aus dem Team entfernt',member.name)
+  })
+  res.json({})
+})
+app.post('/api/projects/:pid/seen',projectRoute,(req,res)=>{
+  const max=get('SELECT MAX(seq) AS n FROM activity WHERE project_id=?',req.project.id)?.n||0
+  run(`INSERT INTO seen VALUES(?,?,?) ON CONFLICT(user_id,project_id) DO UPDATE SET seq=MAX(seen.seq,excluded.seq)`,req.user.id,req.project.id,Math.max(0,Math.min(max,Number(req.body.seq)||0)))
+  res.json({})
+})
+
+function sanitize(type,d,pid){
+  if(!d||typeof d!=='object'||Array.isArray(d)) bad(400,'Ungültiger Inhalt.')
+  const title=string(d.title,240)
+  if(!title) bad(400,'Ein Titel ist erforderlich.')
+  const clean={title}
+  const textKeys={
+    task:['description','priority','tags','status'],milestone:['description'],event:['eventType','description','time','rrule','reminder'],
+    journal:['time'],source:['type','author','url','summary','notes','tags'],experiment:['question','hypothesis','materials','setup','procedure','independent','dependent','constants','protocol','observations','results','errors','conclusion','series'],
+    onenote:['kind','url','description'],comment:['body'],message:['body']
+  }
+  for(const key of textKeys[type]||[]) clean[key]=string(d[key],['status','time','priority','type','eventType','kind','reminder','rrule'].includes(key)?300:24000)
+  for(const key of ['start','end','date','published','accessed']){
+    if(!Object.hasOwn(d,key)) continue
+    const value=string(d[key],10), date=new Date(value+'T00:00:00Z')
+    if(value&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(+date)||date.toISOString().slice(0,10)!==value)) bad(400,'Ungültiges Datum.')
+    clean[key]=value
+  }
+  if(clean.start&&clean.end&&clean.start>clean.end) bad(400,'Der Start muss vor oder am Ende liegen.')
+  if(['event','milestone'].includes(type)&&!clean.date) bad(400,'Ein Datum ist erforderlich.')
+  if(clean.time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(clean.time)) bad(400,'Ungültige Uhrzeit.')
+  if(clean.rrule){
+    if(!/^[A-Z0-9=,;+-]+$/i.test(clean.rrule)) bad(400,'Ungültige Wiederholungsregel.')
+    try{clean.rrule=ICAL.Recur.fromString(clean.rrule).toString()}catch{bad(400,'Ungültige Wiederholungsregel.')}
+  }
+  if(type==='event')clean.reminder=String(Math.round(Math.max(0,Math.min(10080,Number(clean.reminder)||0))))
+  if(clean.url){
+    let parsed
+    try{parsed=new URL(clean.url)}catch{bad(400,'Gib eine gültige Webadresse ein.')}
+    if(!['https:','http:','onenote:'].includes(parsed.protocol)||parsed.protocol==='onenote:'&&type!=='onenote') bad(400,'Diese Webadresse wird nicht unterstützt.')
+  }
+  function ref(value,kind){
+    if(!value) return ''
+    const record=get('SELECT type FROM records WHERE id=? AND project_id=?',string(value,64),pid)
+    if(!record||kind&&record.type!==kind) bad(400,'Eine Verknüpfung ist in diesem Projekt nicht verfügbar.')
+    return value
+  }
+  if(d.links) clean.links=Array.from(new Set(d.links)).slice(0,80).map(id=>ref(id)).filter(Boolean)
+  if(type==='task'){
+    const columns=unpack(get('SELECT data FROM projects WHERE id=?',pid)).data.columns
+    clean.status=columns.some(c=>c.id===clean.status)?clean.status:'open'
+    clean.progress=clean.status==='done'?100:Math.min(99,Math.max(0,Number(d.progress)||0))
+    clean.checklist=Array.isArray(d.checklist)?d.checklist.slice(0,100).map(x=>({text:string(x.text,300),done:!!x.done})).filter(x=>x.text):[]
+    clean.dependencies=Array.isArray(d.dependencies)?Array.from(new Set(d.dependencies)).slice(0,50).map(id=>ref(id,'task')).filter(Boolean):[]
+    clean.assignees=Array.isArray(d.assignees)?Array.from(new Set(d.assignees)).slice(0,40).filter(id=>get('SELECT 1 FROM members WHERE project_id=? AND user_id=?',pid,string(id,64))):[]
+    clean.milestone=ref(d.milestone,'milestone')
+  }
+  if(['task','milestone'].includes(type)) clean.phase=ref(d.phase,'phase')
+  if(['journal','report'].includes(type)){
+    clean.blocks=Array.isArray(d.blocks)?d.blocks.slice(0,100).map(x=>({type:string(x.type,40),text:string(x.text,20000),file:x.file?ref(x.file,'file'):''})):[]
+    clean.position=Math.max(0,Math.min(999,Number(d.position)||0))
+  }
+  if(type==='dataset'){
+    clean.columns=Array.isArray(d.columns)?d.columns.slice(0,48).map(x=>({name:string(x.name,100),unit:string(x.unit,40)})):[]
+    if(!clean.columns.length||clean.columns.some(x=>!x.name)) bad(400,'Gib jeder Spalte einen Namen.')
+    clean.rows=Array.isArray(d.rows)?d.rows.slice(0,5000).map(row=>clean.columns.map((_,i)=>string(String(row?.[i]??''),180))):[]
+  }
+  if(['folder','file'].includes(type)) clean.folder=ref(d.folder,'folder')
+  if(type==='comment'){
+    clean.target=ref(d.target)
+    if(!clean.target) bad(400,'Bezug für den Kommentar fehlt.')
+  }
+  return clean
+}
+function orderedReferences(pid,id,data,type){
+  const field=type==='task'?'dependencies':type==='folder'?'folder':null
+  if(!field) return
+  const seen=new Set(), pending=[data[field]].flat().filter(Boolean)
+  while(pending.length){
+    const next=pending.pop()
+    if(next===id) bad(400,type==='task'?'Diese Aufgabenabhängigkeit erzeugt einen Kreis.':'Dieser Ordner liegt bereits im Zielordner.')
+    if(seen.has(next)) continue
+    seen.add(next)
+    const record=unpack(get('SELECT data FROM records WHERE project_id=? AND id=?',pid,next))
+    if(record) pending.push(...[record.data[field]].flat().filter(Boolean))
+  }
+}
+app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  writable(project)
+  if(!types.has(body.type)||body.type==='file') bad(400,'Unbekannter Inhaltstyp.')
+  const result=transaction(()=>{
+    const data=sanitize(body.type,body.data,project.id)
+    const record=insertRecord(project.id,body.type,data,user.id)
+    note(project.id,user.id,'erstellt',labels[record.type]+' · '+data.title,record.id)
+    return record
+  })
+  res.status(201).json(result)
+})
+const recordRoute=(req,res,next)=>{
+  req.record=unpack(get('SELECT * FROM records WHERE project_id=? AND id=?',req.project.id,req.params.id))
+  if(!req.record) bad(404,'Eintrag nicht gefunden.')
+  next()
+}
+app.put('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>{
+  const {record,project,user,body}=req
+  writable(project)
+  if(['message','comment'].includes(record.type)&&record.author!==user.id&&user.role==='student') bad(403,'Du kannst nur deine eigenen Beiträge bearbeiten.')
+  const previous=record.data
+  transaction(()=>{
+    if(Number(body.version)!==record.version) bad(409,'Jemand hat den Eintrag inzwischen bearbeitet. Schließe den Editor und öffne ihn erneut.')
+    const data=sanitize(record.type,body.data,project.id)
+    orderedReferences(project.id,record.id,data,record.type)
+    if(record.type==='file') Object.assign(data,{size:previous.size,mime:previous.mime})
+    if(['journal','report'].includes(record.type)){
+      const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
+      run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(previous),previousEditor?previousEditor.actor:record.author,record.updated)
+    }
+    const result=run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(data),now(),record.id,record.version)
+    if(!result.changes) bad(409,'Der Eintrag wurde zwischenzeitlich geändert.')
+    note(project.id,user.id,'bearbeitet',labels[record.type]+' · '+data.title,record.id)
+  })
+  res.json({})
+})
+app.delete('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>{
+  const {record,project,user}=req
+  writable(project)
+  if(['message','comment'].includes(record.type)&&record.author!==user.id&&user.role==='student') bad(403,'Du kannst nur deine eigenen Beiträge löschen.')
+  transaction(()=>{
+    if(Number(req.body?.version)!==record.version) bad(409,'Eintrag wurde zwischenzeitlich geändert.')
+    const siblings=all('SELECT id,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
+    if(record.type==='folder'&&siblings.some(x=>x.data.folder===record.id)) bad(409,'Leere den Ordner vor dem Löschen.')
+    for(const item of siblings){
+      const data=item.data
+      if(data.target===record.id){run('DELETE FROM records WHERE id=?',item.id);continue}
+      let changed=false
+      for(const key of ['links','dependencies']) if(data[key]?.includes(record.id)) {data[key]=data[key].filter(id=>id!==record.id);changed=true}
+      for(const key of ['milestone','phase']) if(data[key]===record.id){data[key]='';changed=true}
+      for(const block of data.blocks||[]) if(block.file===record.id){block.file='';changed=true}
+      if(changed) run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=?',JSON.stringify(data),now(),item.id)
+    }
+    run('DELETE FROM records WHERE id=?',record.id)
+    note(project.id,user.id,'gelöscht',labels[record.type]+' · '+record.data.title)
+  })
+  res.json({})
+})
+app.get('/api/projects/:pid/records/:id/history',projectRoute,recordRoute,(req,res)=>{
+  res.json(all('SELECT r.*, u.name FROM revisions r LEFT JOIN users u ON u.id=r.author WHERE record_id=? ORDER BY version DESC',req.record.id).map(unpack))
+})
+function upload(req,res,next){
+  writable(req.project)
+  multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:2}}).single('file')(req,res,next)
+}
+app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
+  if(!req.file) bad(400,'Wähle eine Datei aus.')
+  const data=sanitize('file',{title:req.file.originalname,folder:req.body.folder},req.project.id), bytes=req.file.buffer
+  const magic=bytes.subarray(0,12).toString('hex')
+  let mime='application/octet-stream'
+  if(magic.startsWith('89504e470d0a1a0a')) mime='image/png'
+  else if(magic.startsWith('ffd8ff')) mime='image/jpeg'
+  else if(magic.startsWith('4749463837')||magic.startsWith('4749463839')) mime='image/gif'
+  else if(magic.startsWith('52494646')&&magic.endsWith('57454250')) mime='image/webp'
+  else if(magic.startsWith('255044462d')) mime='application/pdf'
+  Object.assign(data,{size:bytes.length,mime})
+  const record=transaction(()=>{
+    const result=insertRecord(req.project.id,'file',data,req.user.id)
+    run('INSERT INTO blobs VALUES(?,?)',result.id,bytes)
+    note(req.project.id,req.user.id,'hochgeladen',data.title,result.id)
+    return result
+  })
+  res.status(201).json(record)
+})
+app.get('/api/projects/:pid/files/:id',projectRoute,recordRoute,(req,res)=>{
+  if(req.record.type!=='file') bad(404,'Datei nicht gefunden.')
+  const {data}=req.record
+  const stored=get('SELECT data FROM blobs WHERE record_id=?',req.record.id)
+  if(!stored) bad(404,'Datei nicht gefunden.')
+  if(req.query.inline==='1'&&(data.mime.startsWith('image/')||data.mime==='application/pdf')){res.type(data.mime);res.set('Content-Disposition','inline')}
+  else {res.attachment(data.title);res.type('application/octet-stream')}
+  res.send(Buffer.from(stored.data))
+})
+app.get('/api/projects/:pid/journal-export',projectRoute,(req,res)=>{
+  const pid=req.project.id
+  const entries=all("SELECT r.*,u.name FROM records r LEFT JOIN users u ON r.author=u.id WHERE r.project_id=? AND r.type='journal' ORDER BY r.created",pid).map(unpack)
+  const revisions=all("SELECT v.* FROM revisions v JOIN records r ON r.id=v.record_id WHERE r.project_id=? AND r.type='journal'",pid).map(unpack)
+  const ids=new Set([...entries,...revisions].flatMap(r=>[...(r.data.links||[]),...(r.data.blocks||[]).map(block=>block.file)].filter(Boolean)))
+  const attachments=all("SELECT id,data FROM records WHERE project_id=? AND type='file'",pid).map(unpack).filter(r=>ids.has(r.id))
+  if(attachments.reduce((sum,r)=>sum+r.data.size,0)>150*1024*1024) bad(413,'Das Tagebuch enthält mehr als 150 MB Anhänge.')
+  const locations=new Map(), files={}
+  for(const r of attachments){
+    const location='anhaenge/'+r.id+'/'+r.data.title.replace(/[^a-z0-9._-]/gi,'_').replace(/^\.+/,'_')
+    const blob=get('SELECT data FROM blobs WHERE record_id=?',r.id)
+    if(blob){files[location]=blob.data;locations.set(r.id,location)}
+  }
+  const sections=entries.map(r=>[
+    '## '+r.data.title,
+    [r.data.date,r.data.time,r.name].filter(Boolean).join(' · '),
+    ...(r.data.blocks||[]).map(b=>[
+      b.type==='Text'?'':'### '+b.type,
+      b.type==='Formel'?'$$\n'+b.text+'\n$$':b.text,
+      locations.has(b.file)?'['+(b.type==='Bild / Skizze'?'Bild':'Anhang')+']('+locations.get(b.file)+')':''
+    ].filter(Boolean).join('\n\n')),
+    ...(r.data.links||[]).filter(id=>locations.has(id)).map(id=>'[Verknüpfter Anhang]('+locations.get(id)+')')
+  ].filter(Boolean).join('\n\n'))
+  files['Forschungstagebuch.md']=strToU8(['# Forschungstagebuch',...sections].join('\n\n'))
+  files['Versionen-und-Verknuepfungen.json']=strToU8(JSON.stringify({entries,revisions},null,2))
+  res.attachment('JuFo-Forschungstagebuch.zip').send(Buffer.from(zipSync(files,{level:1})))
+})
+app.get('/api/projects/:pid/export',teacher,projectRoute,(req,res)=>{
+  const {project}=req
+  const records=all('SELECT * FROM records WHERE project_id=?',project.id).map(unpack)
+  const bytes=records.filter(r=>r.type==='file').reduce((sum,r)=>sum+r.data.size,0)
+  if(bytes>150*1024*1024) bad(413,'Für einen ZIP-Export sind maximal 150 MB an Anhängen möglich. Größere Dateien kannst du einzeln herunterladen.')
+  const revisions=all('SELECT v.* FROM revisions v JOIN records r ON r.id=v.record_id WHERE r.project_id=?',project.id).map(unpack)
+  const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=?',project.id)
+  const activity=all('SELECT * FROM activity WHERE project_id=? ORDER BY seq',project.id)
+  const files={'projekt.json':strToU8(JSON.stringify({project,records,revisions,members,activity},null,2))}
+  for(const r of records.filter(r=>r.type==='file')){
+    const blob=get('SELECT data FROM blobs WHERE record_id=?',r.id)
+    if(blob) files['dateien/'+r.id+'/'+r.data.title.replace(/[\\/\u0000-\u001f]/g,'_').replace(/^\.+/,'_')]=blob.data
+  }
+  res.attachment('JuFo-Projektexport.zip').send(Buffer.from(zipSync(files,{level:1})))
+})
+
+app.get('/api/updates',(req,res)=>{
+  const user=req.user.id
+  res.set({'Content-Type':'text/event-stream','X-Accel-Buffering':'no','Connection':'keep-alive'})
+  res.flushHeaders()
+  let last
+  const tick=()=>{
+    if(!session(req)){res.end();return}
+    const values=all(`SELECT m.project_id,MAX(a.seq) AS seq FROM members m LEFT JOIN activity a ON a.project_id=m.project_id WHERE m.user_id=? GROUP BY m.project_id ORDER BY m.project_id`,user)
+    const snapshot=JSON.stringify(values)
+    if(snapshot!==last) {res.write('event: update\ndata: '+snapshot+'\n\n');last=snapshot}
+    else res.write(': ping\n\n')
+  }
+  tick()
+  const timer=setInterval(tick,2200)
+  res.on('close',()=>clearInterval(timer))
+})
+
+app.get('/api/admin',admin,(req,res)=>{
+  res.json({users:all('SELECT id,username,name,role,enabled FROM users ORDER BY username'),uploadMB:uploadMB(),bytes:storageSize(),backups:backupList(),uptime:Math.floor(process.uptime())})
+})
+app.post('/api/admin/users',admin,async(req,res)=>{
+  const role=req.body.role==='teacher'?'teacher':req.body.role==='admin'?'admin':'student'
+  res.status(201).json(profile(await makeUser({...req.body,role,secret:req.body.password})))
+})
+app.put('/api/admin/users/:id',admin,async(req,res)=>{
+  const u=get('SELECT * FROM users WHERE id=?',req.params.id)
+  if(!u) bad(404,'Konto nicht gefunden.')
+  const role=['admin','teacher','student'].includes(req.body.role)?req.body.role:u.role
+  if(u.id===req.user.id&&(!req.body.enabled||role!=='admin')) bad(400,'Das eigene Administrationskonto muss aktiv bleiben.')
+  const encoded=req.body.password?await password(req.body.password):u.password
+  transaction(()=>{
+    if((!req.body.enabled||role==='student')&&u.role!=='student'&&get(`SELECT 1 FROM members mine WHERE user_id=? AND NOT EXISTS(
+      SELECT 1 FROM members m JOIN users u ON m.user_id=u.id WHERE m.project_id=mine.project_id AND u.id<>? AND u.role IN ('teacher','admin') AND u.enabled=1)`,u.id,u.id)) bad(409,'Übertrage zuerst die Projektbetreuung.')
+    run('UPDATE users SET role=?,enabled=?,password=? WHERE id=?',role,req.body.enabled?1:0,encoded,u.id)
+    if(!req.body.enabled||req.body.password||role!==u.role){
+      run('DELETE FROM sessions WHERE user_id=?',u.id)
+      run('DELETE FROM password_resets WHERE user_id=?',u.id)
+    }
+  })
+  res.json({})
+})
+app.delete('/api/admin/users/:id',admin,(req,res)=>{
+  if(req.params.id===req.user.id) bad(400,'Das eigene Konto muss bestehen bleiben.')
+  transaction(()=>deleteUser(req.params.id));res.json({})
+})
+app.put('/api/admin/settings',admin,(req,res)=>{
+  const mb=Math.min(80,Math.max(1,Math.round(Number(req.body.uploadMB)||20)))
+  run("INSERT INTO settings VALUES('uploadMB',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",String(mb))
+  res.json({uploadMB:mb})
+})
+app.post('/api/admin/backup',admin,async(req,res)=>res.json({name:await saveBackup()}))
+app.get('/api/admin/backup/:name',admin,(req,res)=>{
+  if(!backupList().includes(req.params.name)) bad(404,'Sicherung nicht gefunden.')
+  res.download(resolve(backupPath(req.params.name)))
+})
+app.use('/api',(req,res)=>res.status(404).json({error:'Schnittstelle nicht gefunden.'}))
+const client=resolve('dist')
+if(existsSync(client)){
+  app.use(express.static(client))
+  app.get(/.*/,(req,res)=>res.sendFile(join(client,'index.html')))
+}
+app.use((err,req,res,next)=>{
+  if(res.headersSent) return next(err)
+  const status=err.code==='LIMIT_FILE_SIZE'?413:err.status || (err instanceof TypeError?400:500)
+  if(status>=500) console.error(err)
+  res.status(status).json({error:status===413?'Die Datei oder Anfrage überschreitet das Größenlimit.':status>=500?'Interner Fehler. Versuche es erneut.':err instanceof TypeError?'Die Anfrage enthält ungültige Daten.':err.message})
+})
+app.listen(Number(process.env.PORT)||8080,process.env.HOST||'0.0.0.0',()=>console.log('JuFo Workspace ist bereit.'))

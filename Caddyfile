@@ -1,0 +1,5 @@
+{$SITE_ADDRESS} {
+    reverse_proxy workspace:8080 {
+        flush_interval -1
+    }
+}
