@@ -31,7 +31,7 @@ const loginGuard=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:'draft-7
 if(process.env.TRUST_PROXY === '1') app.set('trust proxy',1)
 app.disable('x-powered-by')
 app.use(helmet({strictTransportSecurity:secure?undefined:false,contentSecurityPolicy:{directives:{
-  defaultSrc:["'self'"],imgSrc:["'self'",'blob:','data:'],styleSrc:["'self'","'unsafe-inline'"],upgradeInsecureRequests:null
+  defaultSrc:["'self'"],frameSrc:["'self'",'https:'],imgSrc:["'self'",'blob:','data:'],styleSrc:["'self'","'unsafe-inline'"],upgradeInsecureRequests:null
 }}}))
 app.use('/api',(req,res,next)=>{
   res.set('Cache-Control','no-store')
@@ -495,12 +495,18 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   else if(magic.startsWith('4749463837')||magic.startsWith('4749463839')) mime='image/gif'
   else if(magic.startsWith('52494646')&&magic.endsWith('57454250')) mime='image/webp'
   else if(magic.startsWith('255044462d')) mime='application/pdf'
+  const asSource=req.body.source==='1'
+  if(asSource&&mime!=='application/pdf') bad(400,'Wähle eine gültige PDF-Datei.')
   Object.assign(data,{size:bytes.length,mime})
   const record=transaction(()=>{
     const result=insertRecord(req.project.id,'file',data,req.user.id)
     run('INSERT INTO blobs VALUES(?,?)',result.id,bytes)
     note(req.project.id,req.user.id,'hochgeladen',data.title,result.id)
-    return result
+    if(!asSource) return result
+    const source=sanitize('source',{title:data.title.replace(/\.pdf$/i,'')||data.title,type:'Dokument',links:[result.id]},req.project.id)
+    const entry=insertRecord(req.project.id,'source',source,req.user.id)
+    note(req.project.id,req.user.id,'erstellt',labels.source+' · '+source.title,entry.id)
+    return entry
   })
   res.status(201).json(record)
 })

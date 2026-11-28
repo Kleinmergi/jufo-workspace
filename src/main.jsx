@@ -12,6 +12,7 @@ import { Account, Admin, Auth, Join, ProjectForm, ProjectMenu } from './settings
 import './style.css'
 
 const Collection=lazy(()=>import('./collections').then(m=>({default:m.Collection})))
+const Research=lazy(()=>import('./research').then(m=>({default:m.Research})))
 const Files=lazy(()=>import('./collections').then(m=>({default:m.Files})))
 const Team=lazy(()=>import('./collections').then(m=>({default:m.Team})))
 const RecordEditor=lazy(()=>import('./editor').then(m=>({default:m.RecordEditor})))
@@ -150,8 +151,9 @@ function App(){
     catch(e){notify(e.message,true);if(e.status===409)await refresh().catch(onError)}
   }
   async function remove(record){await api(path+'/records/'+record.id,{method:'DELETE',body:{version:record.version}});await sync()}
-  async function upload(file,folder){
+  async function upload(file,folder,{source}={}){
     const body=new FormData();body.append('folder',folder);body.append('file',file)
+    if(source)body.append('source','1')
     const r=await api(path+'/files',{method:'POST',body})
     await refresh()
     return r
@@ -202,6 +204,7 @@ function App(){
     else if(tab==='tasks')content=<Tasks key={pid+':'+presentation.taskView} {...shared} go={go} presentation={presentation} columnsEdit={presentation.taskDetail==='guided'||data.project.data.archived?null:()=>setModal({type:'columns'})}/>
     else if(tab==='calendar')content=<CalendarView key={pid+':'+(lite?'lite':presentation.calendarView)} lite={lite} initialView={lite?'list':presentation.calendarView} records={lite?data.records.filter(record=>record.type==='event'||record.type==='task'&&can('tasks')):data.records} edit={edit} patch={patch} create={create} readOnly={data.project.data.archived} notify={notify}/>
     else if(tab==='gantt')content=<Gantt {...shared}/>
+    else if(tab==='source')content=<Research key={pid} {...shared} save={save}/>
     else if(tab==='files')content=<Files {...shared}/>
     else if(tab==='team')content=<Team {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>

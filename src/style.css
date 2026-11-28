@@ -648,3 +648,34 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 @media(max-width:360px){
   .lite-tool-link>svg{display:none}
 }
+
+.research-desk,.research-source-desk,.research-workbench{display:grid;gap:14px;align-items:start;min-width:0}
+.research-desk{grid-template-columns:minmax(185px,.26fr) minmax(0,1fr)}
+.research-workbench{grid-template-columns:minmax(0,1.35fr) minmax(240px,1fr)}
+.research-desk .panel{min-width:0;overflow-wrap:anywhere}
+.research-source-list{display:grid;gap:5px;max-height:min(52vh,650px);overflow:auto;margin-top:10px}
+.research-source{display:flex;gap:9px;align-items:center;text-align:left;border:1px solid transparent;background:transparent;color:var(--text);padding:8px;border-radius:8px;min-width:0;min-height:42px}
+.research-source svg{flex:none;color:var(--muted)}
+.research-source span{display:grid;gap:2px;min-width:0}
+.research-source small{color:var(--muted)}
+.research-source:hover,.research-source[aria-pressed=true]{border-color:var(--frame);background:var(--card)}
+.research-source[aria-pressed=true] svg{color:var(--link,var(--green))}
+.research-prose,.research-notes .comment p{white-space:pre-wrap}
+.research-preview-actions,.research-preview .field,.research-preview .research-web-frame{margin-block:8px}
+.research-web-frame{width:100%;height:clamp(340px,60vh,800px);border:1px solid var(--frame);border-radius:8px;background:white}
+.research-page-controls{justify-content:center;margin-block:8px}
+.research-canvas{min-height:120px;border-radius:8px;background:var(--card);overflow:hidden;text-align:center}
+.research-canvas canvas{height:auto;max-width:100%;margin:0 auto;vertical-align:top}
+.research-canvas p{padding:12px}
+.research-mobile-switch{display:none}
+@media(max-width:1150px){
+  .research-workbench{grid-template-columns:minmax(0,1fr)}
+  .research-mobile-switch{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .research-mobile-switch [aria-pressed=true]{border-color:var(--link,var(--green))}
+  .research-workbench[data-view=preview] .research-notes,.research-workbench[data-view=notes] .research-preview{display:none}
+}
+@media(max-width:680px){
+  .research-desk{grid-template-columns:minmax(0,1fr)}
+  .research-source-list{max-height:176px}
+  .research-desk .btn{min-height:40px}
+}

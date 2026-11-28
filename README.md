@@ -20,6 +20,12 @@ Die [Anleitung für den V-Server](ANLEITUNG_VSERVER.md) führt vom privaten GitH
 - Kontoexport und Kontolöschung sind unter **Mein Konto** erreichbar. Bei einer Kontolöschung bleiben gemeinsame Projektinhalte mit entferntem Kontobezug erhalten. Das Team kann Inhalt mit personenbezogenen Angaben zusätzlich bearbeiten oder löschen. Beim Löschkonzept der Schule auch Sitzungen, Sicherungen, heruntergeladene Exporte und Freitextinhalte berücksichtigen.
 - Für den Betrieb gelten Schulfreigabe, Zugriffs- und Löschkonzept sowie regelmäßige Aktualisierungen. Die enthaltenen Prüfungen sind Funktions- und Berechtigungstests.
 
+## Recherche am digitalen Arbeitstisch
+
+Unter **Recherche → PDF hinzufügen** lädt JuFo das PDF in die Projektdateien und erstellt direkt einen verknüpften Quelleneintrag. Mit **+ Quelle / Link** sammelst du Webseiten und Literatur. Bereits hochgeladene PDFs kannst du in den Quelldetails über **Projekt-PDFs verknüpfen** hinzufügen. Das Team sieht gespeicherte Notizen und Kommentare rechts neben der Vorschau. Auf kleinen Bildschirmen kannst du zwischen beiden wechseln.
+
+Die PDF-Vorschau läuft lokal im Browser. Externe HTTPS-Seiten lädt JuFo erst nach Auswahl von **Externe Vorschau laden**. Websites können ihre Einbettung blockieren. In diesem Fall steht der Link zum neuen Tab bereit.
+
 ## Werkzeuge und Austauschformate
 
 | Bereich | Umsetzung |
@@ -52,4 +58,4 @@ Microsoft Graph unterstützt OneNote mit delegierten Berechtigungen eines angeme
 
 ## Abhängigkeiten und Lizenzen
 
-Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten verwenden MIT (u. a. React, Express, Chart.js, Multer und KaTeX), ISC (Lucide), MPL-2.0 (ical.js, unverändert) und OFL-1.1 (Inter). Busboy und Streamsearch liefern MIT-Lizenztexte in ihren Paketen. Alle eingesetzten Funktionen sind lokal verfügbar und setzen keinen kostenpflichtigen Cloud-Dienst voraus. Die Lizenztexte, Paketversionen und Links zu den konkreten Quellpaketen sind unter `public/third-party-licenses.txt` gesammelt. Im laufenden Workspace sind sie unter `/third-party-licenses.txt` abrufbar.
+Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten verwenden MIT (u. a. React, Express, Chart.js, Multer und KaTeX), ISC (Lucide), MPL-2.0 (ical.js, unverändert), Apache-2.0 (PDF.js) und OFL-1.1 (Inter). Busboy und Streamsearch liefern MIT-Lizenztexte in ihren Paketen. Alle eingesetzten Funktionen sind lokal verfügbar und setzen keinen kostenpflichtigen Cloud-Dienst voraus. Die Lizenztexte, Paketversionen und Links zu den konkreten Quellpaketen sind unter `public/third-party-licenses.txt` gesammelt. Im laufenden Workspace sind sie unter `/third-party-licenses.txt` abrufbar.

@@ -1,16 +1,15 @@
 import React,{useState} from 'react'
-import { BookOpen, ChevronRight, ClipboardList, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Search, Upload, Users } from 'lucide-react'
+import { BookOpen, ChevronRight, ClipboardList, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Upload, Users } from 'lucide-react'
 import { api, Avatar, Empty, Field, Heading, Modal, NewButton, Panel, clock, download, fileSize, inOrder, pretty, roleNames, safeUrl, typeNames, useAsync } from './shared'
 import { asMarkdown, Blocks, fileUrl } from './editor'
 
 const collections={
   journal:['Forschungstagebuch','Chronologische Notizen aus der Projektarbeit.',BookOpen],
-  source:['Recherche','Quellen, Notizen und Links für das ganze Team.',Search],
   experiment:['Experimente','Versuche planen, durchführen und auswerten.',FlaskConical],
   onenote:['OneNote','Verknüpfte Notizbücher, Abschnitte und Seiten.',NotebookPen],
   report:['Forschungsbericht','Gliederung und Entwürfe für eure schriftliche Arbeit.',ClipboardList]
 }
-const citation=({data:d})=>[d.author,d.published?.slice(0,4),d.title,d.url,d.accessed?'Abruf: '+pretty(d.accessed,{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join('. ')
+export const citation=({data:d})=>[d.author,d.published?.slice(0,4),d.title,d.url,d.accessed?'Abruf: '+pretty(d.accessed,{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join('. ')
 export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}){
   const [search,setSearch]=useState('')
   const [title,subtitle,Icon]=collections[type]
@@ -20,10 +19,10 @@ export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}
   const visible=rows.filter(r=>JSON.stringify(r.data).toLowerCase().includes(search.toLowerCase()))
   const sources=records.filter(r=>r.type==='source').sort(inOrder('title'))
   function exportText(){
-    const text=['# '+(type==='source'?'Quellenverzeichnis':type==='report'?project.data.title:'Forschungstagebuch'),...rows.map(r=>type==='source'?'- '+citation(r):'## '+r.data.title+'\n\n'+(r.type==='journal'?[r.data.date,r.data.time,members.find(m=>m.id===r.author)?.name].filter(Boolean).join(' · ')+'\n\n':'')+asMarkdown(r.data)+(r.data.links?.length?'\n\nVerknüpfte Inhalte: '+r.data.links.map(id=>records.find(x=>x.id===id)?.data.title).filter(Boolean).join(', '):'')),...(type==='report'&&sources.length?['## Quellenverzeichnis (Projektquellen)',...sources.map(r=>'- '+citation(r))]:[])]
-    download((type==='source'?'Quellenverzeichnis':title)+'.md',text.join('\n\n'))
+    const text=['# '+(type==='report'?project.data.title:'Forschungstagebuch'),...rows.map(r=>'## '+r.data.title+'\n\n'+(r.type==='journal'?[r.data.date,r.data.time,members.find(m=>m.id===r.author)?.name].filter(Boolean).join(' · ')+'\n\n':'')+asMarkdown(r.data)+(r.data.links?.length?'\n\nVerknüpfte Inhalte: '+r.data.links.map(id=>records.find(x=>x.id===id)?.data.title).filter(Boolean).join(', '):'')),...(type==='report'&&sources.length?['## Quellenverzeichnis (Projektquellen)',...sources.map(r=>'- '+citation(r))]:[])]
+    download(title+'.md',text.join('\n\n'))
   }
-  return <><Heading title={title} subtitle={subtitle} actions={<>{type==='journal'?<a className="btn" href={'/api/projects/'+project.id+'/journal-export'}><Download size={16}/> Export</a>:['source','report'].includes(type)&&<button className="btn" onClick={exportText}><Download size={16}/> Export</button>}<NewButton disabled={archived} onClick={()=>edit(type)}>{typeNames[type]}</NewButton></>}/>
+  return <><Heading title={title} subtitle={subtitle} actions={<>{type==='journal'?<a className="btn" href={'/api/projects/'+project.id+'/journal-export'}><Download size={16}/> Export</a>:type==='report'&&<button className="btn" onClick={exportText}><Download size={16}/> Export</button>}<NewButton disabled={archived} onClick={()=>edit(type)}>{typeNames[type]}</NewButton></>}/>
     {type==='onenote'&&<p className="message"><Link2 size={17}/> Füge einen Freigabelink aus OneNote ein. Die Berechtigungen zum Öffnen werden in Microsoft 365 verwaltet.</p>}
     {type==='report'&&!archived&&allowedRecord('task')&&<button className="btn section-action" onClick={()=>edit('task',null,{title:'Präsentation für den Wettbewerb vorbereiten',checklist:[{text:'Ergebnisse für die Präsentation auswählen',done:false},{text:'Folien oder Poster vorbereiten',done:false},{text:'Probevortrag halten',done:false}]})}>Wettbewerbscheckliste anlegen</button>}
     <div className="toolbar"><Field label={title+' durchsuchen'} type="search" value={search} onChange={setSearch} placeholder="Suchen …"/></div>
@@ -33,7 +32,6 @@ export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}
       return <Panel key={r.id} title={d.title} icon={Icon} action={<button className="btn" onClick={()=>edit(type,r)}>{archived?'Ansehen':'Bearbeiten'}</button>}>
         {type==='journal'&&<div className="muted small">{pretty(d.date||r.created,{day:'numeric',month:'long',year:'numeric'})}{d.time?' · '+d.time+' Uhr':''} · {members.find(m=>m.id===r.author)?.name||'Entferntes Konto'}</div>}
         {['journal','report'].includes(type)&&<Blocks blocks={d.blocks} pid={project.id} records={records}/>}
-        {type==='source'&&<><div className="badge">{d.type}</div><p className="muted">{citation(r)}</p>{d.summary&&<p>{d.summary}</p>}{d.tags&&<div className="badge">{d.tags}</div>}</>}
         {type==='experiment'&&<><p>{d.question||d.hypothesis||'Forschungsfrage ergänzen'}</p>{d.series&&<p className="muted small">{d.series.split('\n').filter(Boolean).length} Versuchsreihen</p>}{!archived&&<button className="btn" onClick={()=>edit('experiment',null,{...d,title:d.title+' (Kopie)'})}>Als Vorlage duplizieren</button>}</>}
         {type==='onenote'&&<><div className="badge">{d.kind}</div>{d.description&&<p>{d.description}</p>}</>}
         {href&&<div className="actions link-row"><a className="btn" href={href} target="_blank" rel="noreferrer">Öffnen <ExternalLink size={14}/></a></div>}

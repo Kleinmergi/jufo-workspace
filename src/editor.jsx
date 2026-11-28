@@ -50,7 +50,7 @@ function SelectMany({label,choices,value=[],set,disabled}){
 export function RecordEditor({model,view,user,save,remove,create,upload,close,openRecord,guided=false,lite=false,allowedRecord=()=>true}){
   const {record,type,defaults}=model
   const [d,set]=useState(()=>({...({task:{status:'open',priority:'Normal',progress:0},event:{date:today(),eventType:'Projekttreffen'},milestone:{date:today()},journal:{date:today(),blocks:[{type:'Text',text:''}]},report:{position:view.records.filter(r=>r.type==='report').length,blocks:[{type:'Text',text:''}]},source:{type:'Webseite'},onenote:{kind:'Notizbuch'}}[type]||{}),...defaults,...record?.data}))
-  const [confirm,setConfirm]=useState(false),[history,setHistory]=useState(null),[comment,setComment]=useState('')
+  const [confirm,setConfirm]=useState(false),[history,setHistory]=useState(null)
   const action=useAsync()
   const disabled=view.project.data.archived||(['comment','message'].includes(type)&&record&&record.author!==user.id&&user.role==='student')
   const working=action.busy||disabled
@@ -58,8 +58,9 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
   const change=(key,value)=>set(old=>({...old,[key]:value}))
   const input=(key,label,type='text',props={})=><Field key={key} label={label} value={d[key]} type={type} onChange={v=>change(key,v)} disabled={working} {...props}/>
   const phase=()=>input('phase','Projektphase','text',{options:optional(records.filter(r=>r.type==='phase'))})
-  const links=records.filter(r=>allowedRecord(r.type)&&!['comment','message','folder','phase'].includes(r.type))
-  const comments=record?records.filter(r=>r.type==='comment'&&r.data.target===record.id):[]
+  const sourcePdfs=type==='source'?records.filter(r=>r.type==='file'&&r.data.mime==='application/pdf'):[]
+  const pdfIds=new Set(sourcePdfs.map(r=>r.id))
+  const links=records.filter(r=>!pdfIds.has(r.id)&&allowedRecord(r.type)&&!['comment','message','folder','phase'].includes(r.type))
   const linked=(d.links||[]).map(id=>records.find(r=>r.id===id)).filter(item=>item&&allowedRecord(item.type))
   const pid=view.project.id
   const noteBlocks=d.blocks||[]
@@ -102,18 +103,45 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
         </details>}
       </>}
       {!lite&&['journal','report'].includes(type)&&<BlockEditor blocks={d.blocks||[]} update={v=>change('blocks',v)} view={view} upload={upload} readOnly={disabled}/>}
-      {type==='source'&&<><div className="form-grid">{input('type','Quellenart','text',{options:['Webseite','Buch','Fachartikel','Video','Interview','Dokument']})}{input('author','Verfasser/in')}{input('published','Erscheinungsdatum','date')}{input('accessed','Abrufdatum','date')}</div>{input('url','Webadresse','url')}{input('tags','Schlagwörter')}{input('summary','Zusammenfassung','textarea')}{input('notes','Eigene Notizen','textarea')}</>}
+      {type==='source'&&<><div className="form-grid">{input('type','Quellenart','text',{options:['Webseite','Buch','Fachartikel','Video','Interview','Dokument']})}{input('author','Verfasser/in')}{input('published','Erscheinungsdatum','date')}{input('accessed','Abrufdatum','date')}</div>{input('url','Webadresse','url')}{input('tags','Schlagwörter')}{input('summary','Zusammenfassung','textarea')}{input('notes','Gemeinsame Notizen','textarea')}</>}
+      {type==='source'&&<SelectMany label="Projekt-PDFs verknüpfen" choices={sourcePdfs.map(pdf=>[pdf.id,pdf.data.title])} value={(d.links||[]).filter(id=>pdfIds.has(id))} set={ids=>change('links',[...(d.links||[]).filter(id=>!pdfIds.has(id)),...ids])} disabled={working}/>}
       {type==='experiment'&&<div className="form-grid">{experimentFields.map(([k,l])=>input(k,l,'textarea',{rows:3}))}</div>}
       {type==='onenote'&&<>{input('kind','Linktyp','text',{options:['Notizbuch','Abschnitt','Seite']})}{input('url','OneNote-Link','url',{required:true})}{input('description','Beschreibung','textarea')}</>}
       {['folder','file'].includes(type)&&input('folder','Speicherort','text',{options:[['','Projektdateien'],...records.filter(r=>r.type==='folder').map(r=>[r.id,r.data.title])]})}
       {['comment','message'].includes(type)&&input('body','Text','textarea',{required:true})}
-      {!lite&&!['folder','message','comment'].includes(type)&&<SelectMany label="Inhalte verknüpfen" choices={links.map(r=>[r.id,(typeNames[r.type]||r.type)+' · '+r.data.title])} value={d.links} set={v=>change('links',v)} disabled={working}/>}
+      {!lite&&!['folder','message','comment'].includes(type)&&<SelectMany label="Inhalte verknüpfen" choices={links.map(r=>[r.id,(typeNames[r.type]||r.type)+' · '+r.data.title])} value={(d.links||[]).filter(id=>!pdfIds.has(id))} set={v=>change('links',[...(d.links||[]).filter(id=>pdfIds.has(id)),...v])} disabled={working}/>}
       {!lite&&linked.length>0&&<div className="actions">{linked.map(item=>item.type==='onenote'&&safeUrl(item.data.url)?<a className="badge" key={item.id} href={safeUrl(item.data.url)} target="_blank" rel="noreferrer">{item.data.title} ↗</a>:item.type==='file'?<a className="badge" key={item.id} href={fileUrl(pid,item.id)}>{item.data.title} ↓</a>:<button className="badge" key={item.id} type="button" onClick={()=>openRecord(item)}>{item.data.title}</button>)}</div>}
       {action.error&&<div role="alert" className="error">{action.error}</div>}
       {!disabled&&<div className="form-footer">{!lite&&record&&<button type="button" className="btn danger" disabled={working} onClick={()=>setConfirm(!confirm)}><Trash2 size={16}/> Löschen</button>}<button className="btn primary" disabled={working}>{action.busy?'Speichert …':'Speichern'}</button></div>}
       {confirm&&<div className="message"><p>„{d.title}“ dauerhaft löschen?</p><button type="button" className="btn danger" disabled={working} onClick={()=>action.run(async()=>{await remove(record);close()})}>Löschen bestätigen</button></div>}
     </form>
     {!lite&&record&&['journal','report'].includes(type)&&<div className="editor-section"><button type="button" className="btn" onClick={()=>action.run(async()=>setHistory(history?null:await api('/projects/'+pid+'/records/'+record.id+'/history')))}><History size={16}/> Änderungsverlauf</button>{history&&<div>{history.length?history.map(v=><details key={v.version}><summary>Version {v.version} · {v.name||'Entferntes Konto'} · {clock(v.updated)}</summary><Blocks blocks={v.data.blocks} pid={pid} records={view.records}/></details>):<p className="muted">Noch keine früheren Versionen.</p>}</div>}</div>}
-    {!lite&&record&&['task','experiment','journal','report','source','milestone'].includes(type)&&<section className="editor-section comments"><h3><MessageSquare size={16}/> Kommentare und Feedback</h3>{comments.map(c=>{const author=view.members.find(m=>m.id===c.author);return <div className="comment" key={c.id}><b>{author?.name||'Entferntes Konto'}</b>{author&&<span className="badge">{roleNames[author.role]}</span>}<p>{c.data.body}</p><small className="muted">{clock(c.created)}</small>{(c.author===user.id||user.role!=='student')&&<button className="text-button small" onClick={()=>openRecord(c)}>Bearbeiten</button>}</div>})}{!view.project.data.archived&&<form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{await create('comment',{title:record.data.title,target:record.id,body:comment});setComment('')})}}><Field label="Kommentar" value={comment} onChange={setComment} type="textarea" placeholder="@Name für eine Erwähnung" required/><button className="btn" disabled={action.busy}>Senden</button></form>}</section>}
+    {!lite&&record&&['task','experiment','journal','report','source','milestone'].includes(type)&&<RecordComments view={view} record={record} user={user} create={create} edit={openRecord}/>}
   </Modal>
+}
+
+export function RecordComments({view,record,user,create,edit}){
+  const [comment,setComment]=useState('')
+  const action=useAsync()
+  const comments=view.records.filter(r=>r.type==='comment'&&r.data.target===record.id)
+  return <section className="editor-section comments">
+    <h3><MessageSquare size={16}/> Kommentare und Feedback</h3>
+    {comments.map(c=>{
+      const author=view.members.find(m=>m.id===c.author)
+      return <div className="comment" key={c.id}>
+        <b>{author?.name||'Entferntes Konto'}</b>
+        {author&&<span className="badge">{roleNames[author.role]}</span>}
+        <p>{c.data.body}</p><small className="muted">{clock(c.created)}</small>
+        {(c.author===user.id||user.role!=='student')&&<button className="text-button small" onClick={()=>edit(c)}>Bearbeiten</button>}
+      </div>
+    })}
+    {!view.project.data.archived&&<form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{
+      await create('comment',{title:record.data.title,target:record.id,body:comment})
+      setComment('')
+    })}}>
+      <Field label="Kommentar" value={comment} onChange={setComment} type="textarea" rows={3} maxLength={24000} placeholder="@Name für eine Erwähnung" required/>
+      <button className="btn" disabled={action.busy||!comment.trim()}>Senden</button>
+      {action.error&&<p className="error" role="alert">{action.error}</p>}
+    </form>}
+  </section>
 }
