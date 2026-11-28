@@ -10,6 +10,7 @@ import { zipSync, strToU8 } from 'fflate'
 import ICAL from 'ical.js'
 import { get, all, run, transaction, now, unpack, insertRecord, note, backupList, backupPath, saveBackup, storageSize } from './database.mjs'
 import { defaultColumns, seedStructure } from './seed.mjs'
+import { parseSourceLinks } from './source-links.mjs'
 
 import { normalizePresentation } from './presentation.mjs'
 import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
@@ -419,6 +420,25 @@ function orderedReferences(pid,id,data,type){
     if(record) pending.push(...[record.data[field]].flat().filter(Boolean))
   }
 }
+app.post('/api/projects/:pid/sources/import',teacher,projectRoute,(req,res)=>{
+  const {project,user}=req
+  writable(project)
+  const tags=string(req.body?.tags,100)
+  const result=transaction(()=>{
+    const urls=all("SELECT json_extract(data,'$.url') AS url FROM records WHERE project_id=? AND type='source'",project.id).map(row=>row.url)
+    const {entries,duplicates,errors}=parseSourceLinks(req.body?.text,urls)
+    if(errors.length) bad(400,errors[0])
+    if(!entries.length&&!duplicates) bad(400,'Füge mindestens einen Link ein.')
+    const ids=entries.map(entry=>{
+      const data=sanitize('source',{...entry,type:'Webseite',tags},project.id)
+      const source=insertRecord(project.id,'source',data,user.id)
+      note(project.id,user.id,'erstellt',labels.source+' · '+data.title,source.id)
+      return source.id
+    })
+    return {ids,duplicates}
+  })
+  res.status(result.ids.length?201:200).json(result)
+})
 app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)

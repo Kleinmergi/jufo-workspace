@@ -1,12 +1,14 @@
 import React,{lazy,Suspense,useState} from 'react'
-import { Download, ExternalLink, FileText, Link2, NotebookPen, Search, Upload } from 'lucide-react'
+import { Download, ExternalLink, FileText, Link2, ListPlus, NotebookPen, Search, Upload } from 'lucide-react'
+import { importLinkLimit, importTextLimit, parseSourceLinks } from '../server/source-links.mjs'
 import { citation } from './collections'
 import { RecordComments, fileUrl } from './editor'
-import { Empty, Field, Heading, NewButton, Panel, Spinner, download, inOrder, safeUrl, typeNames, useAsync } from './shared'
+import { api, Empty, Field, Heading, Modal, NewButton, Panel, Spinner, download, inOrder, safeUrl, typeNames, useAsync } from './shared'
 
 const PdfDesk=lazy(()=>import('./research-pdf').then(module=>({default:module.PdfDesk})))
 
-export function Research({view,user,edit,save,create,upload,allowedRecord}){
+export function Research({view,user,edit,save,create,upload,allowedRecord,refresh,notify}){
+  const [importOpen,setImportOpen]=useState(false)
   const [search,setSearch]=useState('')
   const [selected,setSelected]=useState('')
   const [drafts,setDrafts]=useState({})
@@ -28,6 +30,7 @@ export function Research({view,user,edit,save,create,upload,allowedRecord}){
             setSelected(entry.id)
           })
         }}/></label>
+        {user.role!=='student'&&<button className="btn" onClick={()=>setImportOpen(true)}><ListPlus size={16}/> Links importieren</button>}
         <NewButton onClick={()=>edit('source')}>Quelle / Link</NewButton>
       </>}
     </>}/>
@@ -44,7 +47,48 @@ export function Research({view,user,edit,save,create,upload,allowedRecord}){
       </Panel>
       {source&&<SourceDesk key={source.id} source={source} view={view} user={user} edit={edit} save={save} create={create} allowedRecord={allowedRecord} draft={drafts[source.id]} setDraft={next=>setDrafts(previous=>({...previous,[source.id]:next}))}/>}
     </div>
+    {importOpen&&<SourceImport projectId={project.id} sources={sources} close={()=>setImportOpen(false)} onImport={async result=>{
+      setSearch('')
+      if(result.ids.length)setSelected(result.ids[0])
+      setImportOpen(false)
+      const added=result.ids.length===1?'1 Quelle hinzugefügt.':result.ids.length+' Quellen hinzugefügt.'
+      notify(added+(result.duplicates?' Doppelte Links übersprungen: '+result.duplicates+'.':''))
+      try{await refresh()}catch(error){notify('Quellen gespeichert. Aktualisierung fehlgeschlagen: '+error.message,true)}
+    }}/>}
   </>
+}
+
+function SourceImport({projectId,sources,close,onImport}){
+  const [text,setText]=useState('')
+  const [tags,setTags]=useState('')
+  const action=useAsync()
+  const {entries,duplicates,errors}=parseSourceLinks(text,sources.map(source=>source.data.url))
+  return <Modal title="Links importieren" module="source" close={()=>{if(!action.busy)close()}} wide>
+    <form className="form" onSubmit={event=>{
+      event.preventDefault()
+      if(action.busy||!entries.length||errors.length)return
+      action.run(async()=>{
+        const result=await api('/projects/'+projectId+'/sources/import',{method:'POST',body:{text,tags}})
+        await onImport(result)
+      })
+    }}>
+      <p className="muted">Füge bis zu {importLinkLimit} Links ein, einen pro Zeile. Optional mit Titel im Format <code>Titel | Webadresse</code>.</p>
+      <Field label="Linkliste" type="textarea" rows={7} maxLength={importTextLimit} value={text} onChange={setText} disabled={action.busy}
+        placeholder={'https://example.org/material\nEinführung | https://example.org/einfuehrung'}/>
+      <Field label="Gemeinsames Schlagwort (optional)" maxLength={100} value={tags} onChange={setTags} disabled={action.busy} placeholder="z. B. Grundlagenrecherche"/>
+      {!!errors.length&&<ul className="error research-import-list" role="alert">{errors.map(error=><li key={error}>{error}</li>)}</ul>}
+      {duplicates>0&&<p className="muted" role="status">Doppelte Links werden übersprungen: {duplicates}.</p>}
+      {!!entries.length&&<details className="research-import-preview" open>
+        <summary>Vorschau · {entries.length} {entries.length===1?'neue Quelle':'neue Quellen'}</summary>
+        <ul className="research-import-list">{entries.map(entry=><li key={entry.url}><strong>{entry.title}</strong><small className="muted">{entry.url}</small></li>)}</ul>
+      </details>}
+      {action.error&&<p className="error" role="alert">{action.error}</p>}
+      <div className="form-footer">
+        <button type="button" className="btn" disabled={action.busy} onClick={close}>Abbrechen</button>
+        <button className="btn primary" disabled={action.busy||!entries.length||!!errors.length}>{action.busy?'Importiert …':'Quellen hinzufügen'}</button>
+      </div>
+    </form>
+  </Modal>
 }
 
 function SourceDesk({source,view,user,edit,save,create,allowedRecord,draft,setDraft}){

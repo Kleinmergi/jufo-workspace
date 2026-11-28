@@ -24,6 +24,8 @@ Die [Anleitung für den V-Server](ANLEITUNG_VSERVER.md) führt vom privaten GitH
 
 Unter **Recherche → PDF hinzufügen** lädt JuFo das PDF in die Projektdateien und erstellt direkt einen verknüpften Quelleneintrag. Mit **+ Quelle / Link** sammelst du Webseiten und Literatur. Bereits hochgeladene PDFs kannst du in den Quelldetails über **Projekt-PDFs verknüpfen** hinzufügen. Das Team sieht gespeicherte Notizen und Kommentare rechts neben der Vorschau. Auf kleinen Bildschirmen kannst du zwischen beiden wechseln.
 
+Betreuende können über **Links importieren** bis zu 100 Webadressen auf einmal einfügen. Gib pro Zeile eine Adresse oder `Titel | https://example.org` ein. Ein gemeinsames Schlagwort macht den ganzen Import über die Quellensuche auffindbar. JuFo überspringt bereits vorhandene Adressen.
+
 Die PDF-Vorschau läuft lokal im Browser. Externe HTTPS-Seiten lädt JuFo erst nach Auswahl von **Externe Vorschau laden**. Websites können ihre Einbettung blockieren. In diesem Fall steht der Link zum neuen Tab bereit.
 
 ## Werkzeuge und Austauschformate

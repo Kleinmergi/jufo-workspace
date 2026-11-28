@@ -679,3 +679,9 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
   .research-source-list{max-height:176px}
   .research-desk .btn{min-height:40px}
 }
+
+.research-import-preview{border:1px solid var(--frame);border-radius:8px;padding:10px}
+.research-import-preview summary{cursor:pointer}
+.research-import-list{max-height:200px;overflow:auto;margin:6px 0 0;padding-inline-start:22px;overflow-wrap:anywhere}
+.research-import-list li{padding:4px 0}
+.research-import-list small{display:block}
