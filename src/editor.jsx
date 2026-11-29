@@ -1,4 +1,4 @@
-import { SensorFields } from './sensor-fields'
+import { SensorFields, SensorTemplatePicker } from './sensor-fields'
 import { RecordHistory } from './record-history'
 import { recordModule } from './presentation'
 import React,{useEffect,useState} from 'react'
@@ -53,6 +53,7 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
   const {record,type,defaults}=model
   const [d,set]=useState(()=>({...({task:{status:'open',priority:'Normal',progress:0},event:{date:today(),eventType:'Projekttreffen'},milestone:{date:today()},journal:{date:today(),blocks:[{type:'Text',text:''}]},report:{position:view.records.filter(r=>r.type==='report').length,blocks:[{type:'Text',text:''}]},source:{type:'Webseite'},sensor:{stage:'Entwurf'},onenote:{kind:'Notizbuch'}}[type]||{}),...defaults,...record?.data}))
   const [confirm,setConfirm]=useState(false),[history,setHistory]=useState(null)
+  const [sketch,setSketch]=useState(null)
   const action=useAsync()
   const disabled=view.project.data.archived||(['comment','message'].includes(type)&&record&&record.author!==user.id&&user.role==='student')
   const working=action.busy||disabled
@@ -84,8 +85,9 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
     <SelectMany label="Vorgängeraufgaben" choices={records.filter(r=>r.type==='task').map(r=>[r.id,r.data.title])} value={d.dependencies} set={v=>change('dependencies',v)} disabled={working}/>
   </>
   return <Modal module={recordModule[type]} title={(typeNames[type]||type)+(record?' bearbeiten':' anlegen')} close={close} wide={['journal','experiment','report','sensor'].includes(type)}>
-    <form className={lite?"form lite-entry-form":"form"} onSubmit={e=>{e.preventDefault();action.run(async()=>{await save(type,d,record);close()})}}> 
-      {input('title','Titel','text',{required:true,maxLength:240,autoFocus:!lite})}
+    <form className={lite?"form lite-entry-form":"form"} onSubmit={e=>{e.preventDefault();action.run(async()=>{await save(type,d,record,sketch);close()})}}>
+      {type==='sensor'&&!record&&<SensorTemplatePicker disabled={working} allowSketch={allowedRecord('code')} onApply={data=>set(old=>({...old,...data}))} onSketch={setSketch}/>}
+      {input('title','Titel','text',{required:true,maxLength:240,autoFocus:!lite&&type!=='sensor'})}
       {type==='task'&&<>
         {input('description','Beschreibung','textarea')}
         <div className="form-grid">{input('status','Status','text',{options:columns.map(c=>[c.id,c.label])})}{input('end','Abgabedatum','date')}</div>

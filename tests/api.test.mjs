@@ -116,6 +116,21 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.deepEqual(await teacher(importPath,{method:'POST',body:{text:linkList}}),{ids:[],duplicates:4})
     const experiment=await record('experiment',{title:'Testreihe',links:[source.id]})
     const equipment=await record('sensor',{title:'Helligkeitssensor',stage:'Prototyp',pins:[{from:'SDA',to:'GPIO 21'}],links:[experiment.id]})
+    const sensorTemplates=p+'/sensors/from-template'
+    const sensorInput={board:'esp32',sensor:'bh1750',data:{title:'Luxmeter',links:[experiment.id],pins:[{from:'SDA',to:'GPIO 21'}]}}
+    await outsider(sensorTemplates,{method:'POST',status:404,body:sensorInput})
+    await student(sensorTemplates,{method:'POST',status:400,body:{...sensorInput,sensor:'ungueltig'}})
+    await student(sensorTemplates,{method:'POST',status:400,body:{...sensorInput,data:{title:'Fehler',links:['fremd']}}})
+    assert.ok(!(await teacher(p)).records.some(r=>r.type==='code'))
+    const luxmeter=await student(sensorTemplates,{method:'POST',status:201,body:sensorInput})
+    const sketchId=luxmeter.data.links[0]
+    const sketch=(await teacher(p)).records.find(r=>r.id===sketchId)
+    assert.deepEqual(luxmeter.data.links,[sketchId,experiment.id])
+    assert.match(sketch.data.title,/^sensoren\/(esp32-bh1750-[a-f0-9]+)\/\1\.ino$/)
+    assert.match(sketch.data.content,/Wire\.begin\(21, 22\);/)
+    assert.match(sketch.data.content,/readLightLevel/)
+    const duplicate=await teacher(sensorTemplates,{method:'POST',status:201,body:sensorInput})
+    assert.notEqual(duplicate.data.links[0],sketchId)
     const columns=[
       {name:'Licht',kind:'choice',choices:['an','aus'],required:true},
       {name:'Helligkeit',kind:'number',unit:'lx',uncertainty:'0,1',resolution:'0,01'},

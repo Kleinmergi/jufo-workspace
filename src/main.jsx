@@ -153,7 +153,12 @@ function App(){
     await sync()
     return r
   }
-  async function save(type,d,record){
+  async function save(type,d,record,sketch){
+    if(type==='sensor'&&!record&&sketch){
+      const device=await api(path+'/sensors/from-template',{method:'POST',body:{...sketch,data:d}})
+      await sync()
+      return device
+    }
     if(!record)return create(type,d)
     await api(path+'/records/'+record.id,{method:'PUT',body:{version:record.version,data:d}})
     await sync()

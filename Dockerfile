@@ -5,7 +5,7 @@ RUN npm ci
 COPY index.html vite.config.js ./
 COPY public public
 COPY src src
-COPY server/presentation.mjs server/source-links.mjs server/measurement-schema.mjs server/code-path.mjs server/
+COPY server/presentation.mjs server/source-links.mjs server/measurement-schema.mjs server/code-path.mjs server/sensor-templates.mjs server/
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim

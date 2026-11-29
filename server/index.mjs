@@ -16,6 +16,7 @@ import { parseSourceLinks } from './source-links.mjs'
 import { normalizePresentation } from './presentation.mjs'
 import { captureWorkspace } from './checkpoint-content.mjs'
 import { validCodePath } from './code-path.mjs'
+import { sensorTemplate } from './sensor-templates.mjs'
 import { gitUpload } from './project-git.mjs'
 import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
 
@@ -572,6 +573,26 @@ function checkCodePath(projectId,path,exclude){
     return existing===normalized||existing.startsWith(normalized+'/')||normalized.startsWith(existing+'/')
   }))bad(409,'Der Dateiname ist belegt oder kollidiert mit einem Ordner.')
 }
+app.post('/api/projects/:pid/sensors/from-template',projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  writable(project)
+  const board=string(body?.board,30), sensor=string(body?.sensor,30)
+  const template=sensorTemplate(board,sensor)
+  if(!template)bad(400,'Diese Sensorvorlage ist nicht verfügbar.')
+  const equipment=transaction(()=>{
+    const data=sanitize('sensor',body.data,project.id)
+    const name=`${board}-${sensor}-${randomUUID().slice(0,8)}`
+    const codeData=sanitize('code',{title:`sensoren/${name}/${name}.ino`,content:template.sketch},project.id)
+    checkCodePath(project.id,codeData.title)
+    const code=insertRecord(project.id,'code',codeData,user.id)
+    note(project.id,user.id,'erstellt',labels.code+' · '+codeData.title,code.id)
+    data.links=[...new Set([code.id,...(data.links||[])])].slice(0,80)
+    const device=insertRecord(project.id,'sensor',data,user.id)
+    note(project.id,user.id,'erstellt',labels.sensor+' · '+data.title,device.id)
+    return device
+  })
+  res.status(201).json(equipment)
+})
 app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)

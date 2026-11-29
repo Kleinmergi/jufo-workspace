@@ -1,5 +1,6 @@
-import React from 'react'
-import { Trash2 } from 'lucide-react'
+import React,{useState} from 'react'
+import { Cpu,Trash2 } from 'lucide-react'
+import { sensorBoards,sensorTemplate,standardSensors } from '../server/sensor-templates.mjs'
 import { Field,IconButton } from './shared'
 
 export const sensorStages=['Entwurf','Prototyp','Erprobt']
@@ -8,6 +9,38 @@ export const sensorTextFields=[
   ['range','Messbereich'],['resolution','Auflösung'],['uncertainty','Unsicherheit / Herstellerangabe'],
   ['calibration','Kalibrierung und Referenz'],['sampling','Messintervall und Aufzeichnung'],['tests','Funktionsprüfung und Beobachtungen']
 ]
+export function SensorTemplatePicker({disabled,allowSketch,onApply,onSketch}){
+  const [board,setBoard]=useState('esp32')
+  const [sensor,setSensor]=useState('blank')
+  const [applied,setApplied]=useState(null)
+  const [includeSketch,setIncludeSketch]=useState(false)
+
+  function apply(){
+    const template=sensorTemplate(board,sensor)
+    onApply(template.data)
+    const selection={board,sensor}
+    setApplied({...selection,title:template.data.title})
+    setIncludeSketch(allowSketch)
+    onSketch(allowSketch?selection:null)
+  }
+
+  return <details className="task-details">
+    <summary>Mit einer Vorlage starten</summary>
+    <div className="form">
+      <div className="form-grid">
+        <Field label="Mikrocontroller" options={sensorBoards} value={board} onChange={setBoard} disabled={disabled}/>
+        <Field label="Sensor" options={standardSensors} value={sensor} onChange={setSensor} disabled={disabled}/>
+      </div>
+      <p className="muted small">Die Vorlage füllt den Anschlussplan und die Messfelder aus. Du kannst alles vor dem Speichern anpassen.</p>
+      <button className="btn" type="button" disabled={disabled} onClick={apply}><Cpu size={16}/> Vorlage übernehmen</button>
+      {applied&&<div role="status" className="muted small">Übernommen: {applied.title}</div>}
+      {applied&&allowSketch&&<>
+        <Field label="Arduino-Sketch in der Code-IDE anlegen und verknüpfen" type="checkbox" value={includeSketch} onChange={checked=>{setIncludeSketch(checked);onSketch(checked?{board:applied.board,sensor:applied.sensor}:null)}} disabled={disabled}/>
+        {includeSketch&&<p className="muted small">Wenn du Pins im Anschlussplan änderst, passe sie auch im Sketch an. Zum Übertragen auf das Board öffnest du den Sketch in der Arduino IDE.</p>}
+      </>}
+    </div>
+  </details>
+}
 export function SensorFields({data,change,disabled,input}){
   const pins=data.pins||[]
   return <>
