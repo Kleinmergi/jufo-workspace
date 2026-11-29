@@ -14,7 +14,7 @@ export function ProjectVersions({view,user,notify}){
   const lastCheckpoint=view.activity.find(item=>item.action==='gesichert')?.seq
   useEffect(()=>{edits.run(reload)},[path,lastCheckpoint])
   return <>
-    <Heading title="Versionen" subtitle="Gesicherte Stände von Experimenten, Messreihen und Messgeräten."/>
+    <Heading title="Versionen" subtitle="Gesicherte Stände des gesamten Workspace mit Forschungsbericht, Code und Dateien."/>
     <div className="dash-grid">
       <Panel title="Projektstände" icon={History}>
         {!view.project.data.archived&&user.role!=='student'&&<form className="form" onSubmit={event=>{event.preventDefault();edits.run(async()=>{
@@ -38,7 +38,7 @@ export function ProjectVersions({view,user,notify}){
       </Panel>
       <Panel title="Git-Lesezugriff" icon={GitBranch}>
         <div className="form">
-          <p className="muted">Abruf der gespeicherten Projektstände als JSON-Dateien über Git. Änderungen erfasst du in JuFo.</p>
+          <p className="muted">Rufe gespeicherte Projektstände über Git ab. Code-Dateien liegen unter code/, der Forschungsbericht als Markdown im Hauptordner. Änderungen erfasst du in JuFo.</p>
           <pre className="version-data">git clone {url}</pre>
           <p className="muted small">Benutzername: <code>jufo</code>. Verwende den persönlichen Zugriffsschlüssel als Passwort.</p>
           <div className="actions">

@@ -14,6 +14,8 @@ import { fieldKinds, measurementIssue, numeric } from './measurement-schema.mjs'
 import { parseSourceLinks } from './source-links.mjs'
 
 import { normalizePresentation } from './presentation.mjs'
+import { captureWorkspace } from './checkpoint-content.mjs'
+import { validCodePath } from './code-path.mjs'
 import { gitUpload } from './project-git.mjs'
 import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
 
@@ -21,9 +23,9 @@ const app = express()
 const derive = promisify(scrypt)
 const secure = process.env.SECURE_COOKIES !== '0'
 const sessionLifetime = 7 * 86400_000
-const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','folder','file','onenote','report','comment','message'])
+const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','code','folder','file','onenote','report','comment','message'])
 const templateTypes = new Set(['phase','task','milestone','report'])
-const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Messgerät',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
+const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Messgerät',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
 const bad=(status,message)=>{throw Object.assign(new Error(message),{status})}
 const string=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
 const hash=value=>createHash('sha256').update(value).digest('hex')
@@ -201,12 +203,13 @@ function gitAccess(req,res,next){
 }
 let gitTransfers=0
 async function serveGit(req,res,advertise){
-  if(gitTransfers>=3)bad(503,'Zu viele gleichzeitige Git-Übertragungen.')
+  if(gitTransfers>=2)bad(503,'Zu viele gleichzeitige Git-Übertragungen.')
   const checkpoints=all('SELECT message,created,snapshot FROM project_checkpoints WHERE project_id=? ORDER BY id',req.params.pid)
   if(!checkpoints.length)bad(404,'Speichere zuerst einen Projektstand.')
   gitTransfers++
   try{
-    const payload=await gitUpload(checkpoints,advertise,advertise?undefined:req.body)
+    const payload=await gitUpload(checkpoints,advertise,advertise?undefined:req.body,
+      digest=>get('SELECT data FROM checkpoint_blobs WHERE project_id=? AND digest=?',req.params.pid,digest)?.data)
     res.type(advertise?'application/x-git-upload-pack-advertisement':'application/x-git-upload-pack-result').send(payload)
   }finally{gitTransfers--}
 }
@@ -350,8 +353,7 @@ app.post('/api/projects/:pid/checkpoints',teacher,projectRoute,(req,res)=>{
   if(!message)bad(400,'Gib dem Projektstand eine kurze Beschreibung.')
   const {project,user}=req
   const id=transaction(()=>{
-    const records=all(`SELECT id,type,data FROM records WHERE project_id=? AND type IN ('experiment','dataset','sensor') ORDER BY id`,project.id).map(unpack)
-    const snapshot=JSON.stringify({title:project.data.title,records})
+    const snapshot=JSON.stringify(captureWorkspace(project))
     const usage=get('SELECT count(*) AS count,coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM project_checkpoints WHERE project_id=?',project.id)
     if(usage.count>=50||usage.bytes+Buffer.byteLength(snapshot)>12*1024*1024)bad(409,'Das Versionsarchiv hat sein Limit erreicht.')
     const previous=get('SELECT snapshot FROM project_checkpoints WHERE project_id=? ORDER BY id DESC LIMIT 1',project.id)
@@ -366,13 +368,17 @@ app.get('/api/projects/:pid/checkpoints/:id',projectRoute,(req,res)=>{
   const current=get('SELECT snapshot FROM project_checkpoints WHERE project_id=? AND id=?',req.project.id,req.params.id)
   if(!current)bad(404,'Projektstand nicht gefunden.')
   const older=get('SELECT snapshot FROM project_checkpoints WHERE project_id=? AND id<? ORDER BY id DESC LIMIT 1',req.project.id,req.params.id)
-  const currentRows=JSON.parse(current.snapshot).records, previousRows=older?JSON.parse(older.snapshot).records:[]
+  const present=JSON.parse(current.snapshot), past=older?JSON.parse(older.snapshot):{records:[]}
+  const currentRows=present.records, previousRows=past.records
   const before=new Map(previousRows.map(row=>[row.id,row])), after=new Set(currentRows.map(row=>row.id))
   const differences=currentRows.flatMap(row=>{
     const previous=before.get(row.id)
-    return !previous||JSON.stringify(previous.data)!==JSON.stringify(row.data)?[{title:row.data.title,type:row.type,change:previous?'Geändert':'Hinzugefügt'}]:[]
+    return !previous||JSON.stringify(previous.data)!==JSON.stringify(row.data)||past.files?.[row.id]!==present.files?.[row.id]?[{title:row.data.title,type:row.type,change:previous?'Geändert':'Hinzugefügt'}]:[]
   })
   for(const row of previousRows)if(!after.has(row.id))differences.push({title:row.data.title,type:row.type,change:'Entfernt'})
+  if(present.format>=2&&JSON.stringify(past.project)!==JSON.stringify(present.project)){
+    differences.unshift({title:present.title,type:'project',change:past.project?'Geändert':'Hinzugefügt'})
+  }
   res.json(differences)
 })
 app.post('/api/projects/:pid/git-key',projectRoute,(req,res)=>{
@@ -508,6 +514,11 @@ function sanitize(type,d,pid){
       return cells
     }):[]
   }
+  if(type==='code'){
+    if(!validCodePath(title))bad(400,'Ungültiger Dateipfad. Nutze Ordnernamen, Buchstaben, Zahlen, Punkt, Unterstrich oder Bindestrich.')
+    if(typeof d.content!=='string'||d.content.length>240000||d.content.includes('\0'))bad(400,'Code-Dateien dürfen bis zu 240.000 Zeichen enthalten.')
+    clean.content=d.content
+  }
   if(type==='sensor'){
     clean.stage=['Entwurf','Prototyp','Erprobt'].includes(d.stage)?d.stage:'Entwurf'
     clean.pins=Array.isArray(d.pins)?d.pins.slice(0,60).map(pin=>({
@@ -553,12 +564,21 @@ app.post('/api/projects/:pid/sources/import',teacher,projectRoute,(req,res)=>{
   })
   res.status(result.ids.length?201:200).json(result)
 })
+function checkCodePath(projectId,path,exclude){
+  const normalized=path.toLowerCase()
+  const paths=all("SELECT json_extract(data,'$.title') AS path FROM records WHERE project_id=? AND type='code' AND id<>?",projectId,exclude||'')
+  if(paths.some(row=>{
+    const existing=row.path.toLowerCase()
+    return existing===normalized||existing.startsWith(normalized+'/')||normalized.startsWith(existing+'/')
+  }))bad(409,'Der Dateiname ist belegt oder kollidiert mit einem Ordner.')
+}
 app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)
   if(!types.has(body.type)||body.type==='file') bad(400,'Unbekannter Inhaltstyp.')
   const result=transaction(()=>{
     const data=sanitize(body.type,body.data,project.id)
+    if(body.type==='code')checkCodePath(project.id,data.title)
     const record=insertRecord(project.id,body.type,data,user.id)
     note(project.id,user.id,'erstellt',labels[record.type]+' · '+data.title,record.id)
     return record
@@ -582,8 +602,9 @@ function writeRecord(record,project,user,version,input){
     if(Number(version)!==record.version)bad(409,'Jemand hat den Eintrag inzwischen bearbeitet. Schließe den Editor und öffne ihn erneut.')
     const data=sanitize(record.type,input,project.id)
     orderedReferences(project.id,record.id,data,record.type)
+    if(record.type==='code')checkCodePath(project.id,data.title,record.id)
     if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
-    if(['journal','report','dataset','experiment','sensor'].includes(record.type)){
+    if(['journal','report','dataset','experiment','sensor','code'].includes(record.type)){
       const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
       run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
     }
@@ -595,7 +616,7 @@ function writeRecord(record,project,user,version,input){
 app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
   writable(project)
-  if(!['experiment','dataset','sensor'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
+  if(!['experiment','dataset','sensor','code'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
   const revision=unpack(get('SELECT data FROM revisions WHERE record_id=? AND version=?',record.id,Number(body.revision)))
   if(!revision)bad(404,'Version nicht gefunden.')
   const data={...revision.data,links:revision.data.links?.filter(id=>get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,id))||[]}
@@ -711,6 +732,7 @@ app.get('/api/projects/:pid/export',teacher,projectRoute,(req,res)=>{
   const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=?',project.id)
   const activity=all('SELECT * FROM activity WHERE project_id=? ORDER BY seq',project.id)
   const files={'projekt.json':strToU8(JSON.stringify({project,records,revisions,members,activity},null,2))}
+  for(const record of records.filter(record=>record.type==='code'))files['code/'+record.data.title]=strToU8(record.data.content)
   for(const r of records.filter(r=>r.type==='file')){
     const blob=get('SELECT data FROM blobs WHERE record_id=?',r.id)
     if(blob) files['dateien/'+r.id+'/'+r.data.title.replace(/[\\/\u0000-\u001f]/g,'_').replace(/^\.+/,'_')]=blob.data

@@ -46,6 +46,13 @@ CREATE TABLE project_git_keys (
   expires INTEGER NOT NULL,
   PRIMARY KEY(project_id,user_id)
 );
+`, `
+CREATE TABLE checkpoint_blobs (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY(project_id,digest)
+);
 `]
 export const get=(sql,...args)=>db.prepare(sql).get(...args)
 export const all=(sql,...args)=>db.prepare(sql).all(...args)

@@ -18,6 +18,7 @@ const Team=lazy(()=>import('./collections').then(m=>({default:m.Team})))
 const RecordEditor=lazy(()=>import('./editor').then(m=>({default:m.RecordEditor})))
 const DatasetEditor=lazy(()=>import('./measurements').then(m=>({default:m.DatasetEditor})))
 const Measurements=lazy(()=>import('./measurements').then(m=>({default:m.Measurements})))
+const IDE=lazy(()=>import('./ide').then(m=>({default:m.IDE})))
 const ProjectVersions=lazy(()=>import('./project-versions').then(m=>({default:m.ProjectVersions})))
 const emptyPortfolio={projects:[],summary:[],members:[]}
 const known=new Set(modules.map(m=>m[0]))
@@ -135,7 +136,17 @@ function App(){
   }
   function removed(){setPreviewProject(null);setUser(null);setView(null);setPortfolio(null);close();history.replaceState(null,'','/');setRoute(readRoute())}
   async function logout(){await api('/logout',{method:'POST',body:{}});removed()}
-  const edit=(type,record=null,defaults={})=>{if(allowedRecord(type))setModal({type,record,defaults})}
+  const [codeFile,setCodeFile]=useState('')
+  const edit=(type,record=null,defaults={})=>{
+    if(!allowedRecord(type))return
+    if(type==='code'&&record){
+      close()
+      setCodeFile(record.id)
+      navigate(pid,'ide')
+      return
+    }
+    setModal({type,record,defaults})
+  }
   async function sync(){await Promise.all([refresh(),refreshPortfolio()])}
   async function create(type,data){
     const r=await api(path+'/records',{method:'POST',body:{type,data}})
@@ -208,6 +219,7 @@ function App(){
     else if(tab==='source')content=<Research key={pid} {...shared} save={save}/>
     else if(tab==='files')content=<Files {...shared}/>
     else if(tab==='team')content=<Team {...shared}/>
+    else if(tab==='ide')content=<IDE key={pid+':'+codeFile} {...shared} initialFile={codeFile} save={save} remove={remove}/>
     else if(tab==='versions')content=<ProjectVersions key={pid} {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>
     else content=<Collection key={tab} type={tab} {...shared}/>
