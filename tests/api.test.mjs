@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -114,6 +115,46 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.ok(projectSources.every(r=>r.data.tags==='Grundlagen'))
     assert.deepEqual(await teacher(importPath,{method:'POST',body:{text:linkList}}),{ids:[],duplicates:4})
     const experiment=await record('experiment',{title:'Testreihe',links:[source.id]})
+    const equipment=await record('sensor',{title:'Helligkeitssensor',stage:'Prototyp',pins:[{from:'SDA',to:'GPIO 21'}],links:[experiment.id]})
+    const columns=[
+      {name:'Licht',kind:'choice',choices:['an','aus'],required:true},
+      {name:'Helligkeit',kind:'number',unit:'lx',uncertainty:'0,1',resolution:'0,01'},
+      {name:'Standort',kind:'text',repeat:true}
+    ]
+    await student(p+'/records',{method:'POST',status:400,body:{type:'dataset',data:{title:'Ungültig',columns,rows:[['an','Blau','Schulhof']]}}})
+    const typed=await record('dataset',{title:'Vergleichsmessung',columns,rows:[['an','1,5','Schulhof']],links:[experiment.id]})
+    assert.equal(typed.data.columns[1].uncertainty,'0,1')
+    assert.equal(typed.data.columns[2].repeat,true)
+    assert.equal(equipment.data.pins[0].to,'GPIO 21')
+    await student(p+'/checkpoints',{method:'POST',status:403,body:{message:'Kein Zugriff'}})
+    const firstCheckpoint=await teacher(p+'/checkpoints',{method:'POST',status:201,body:{message:'Erste Stichprobe'}})
+    const endpoint='http://127.0.0.1:'+basePort+'/git/'+id
+    assert.equal((await fetch(endpoint+'/info/refs?service=git-upload-pack')).status,401)
+    await outsider(p+'/git-key',{method:'POST',status:404,body:{}})
+    const key=await student(p+'/git-key',{method:'POST',body:{}})
+    const authorization='Authorization: Basic '+Buffer.from('jufo:'+key.token).toString('base64')
+    const git=(...args)=>promisify(execFile)('git',['-c','http.extraHeader='+authorization,...args],{env:{...process.env,GIT_TERMINAL_PROMPT:'0'}})
+    const repo=join(folder,'git-repository')
+    await git('clone','--quiet',endpoint,repo)
+    assert.equal(JSON.parse((await git('-C',repo,'show','HEAD:dataset/'+typed.id+'.json')).stdout).rows[0][1],'1,5')
+    await student(p+'/records/'+typed.id,{method:'PUT',body:{version:1,data:{...typed.data,rows:[['an','2,0','Schulhof']]}}})
+    const revised=await teacher(p+'/records/'+typed.id+'/history')
+    assert.equal(revised[0].data.rows[0][1],'1,5')
+    const listed=await teacher(p+'/records/'+typed.id+'/versions')
+    assert.equal(listed[0].version,1)
+    assert.equal((await teacher(p+'/records/'+typed.id+'/versions/1')).rows[0][1],'1,5')
+    await student(p+'/records/'+typed.id+'/restore',{method:'POST',status:403,body:{version:2,revision:1}})
+    const checkpoint=await teacher(p+'/checkpoints',{method:'POST',status:201,body:{message:'Messwert korrigiert'}})
+    assert.ok(checkpoint.id>firstCheckpoint.id)
+    assert.ok((await student(p+'/checkpoints/'+checkpoint.id)).some(item=>item.change==='Geändert'&&item.title==='Vergleichsmessung'))
+    await git('-C',repo,'fetch','--quiet','origin')
+    assert.equal((await git('-C',repo,'rev-list','--count','origin/main')).stdout.trim(),'2')
+    assert.equal(JSON.parse((await git('-C',repo,'show','origin/main:dataset/'+typed.id+'.json')).stdout).rows[0][1],'2,0')
+    assert.equal((await fetch(endpoint+'/info/refs?service=git-receive-pack',{headers:{Authorization:authorization.slice(15)}})).status,403)
+    await teacher(p+'/records/'+typed.id+'/restore',{method:'POST',body:{version:2,revision:1}})
+    assert.equal((await student(p)).records.find(item=>item.id===typed.id).data.rows[0][1],'1,5')
+    await student(p+'/git-key',{method:'DELETE'})
+    assert.equal((await fetch(endpoint+'/info/refs?service=git-upload-pack',{headers:{Authorization:authorization.slice(15)}})).status,401)
     const journal=await record('journal',{title:'Eingangsmessung',blocks:[{type:'Formel',text:'x^2'}],links:[experiment.id]})
     await record('dataset',{title:'Messwerte',columns:[{name:'Zeit',unit:'s'},{name:'Abstand',unit:'m'}],rows:[['0','1,2'],['1','2,4']],links:[experiment.id]})
     await teacher(p+'/records/'+journal.id,{method:'PUT',body:{version:1,data:{...journal.data,title:'Überarbeitete Messung'}}})

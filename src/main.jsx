@@ -18,6 +18,7 @@ const Team=lazy(()=>import('./collections').then(m=>({default:m.Team})))
 const RecordEditor=lazy(()=>import('./editor').then(m=>({default:m.RecordEditor})))
 const DatasetEditor=lazy(()=>import('./measurements').then(m=>({default:m.DatasetEditor})))
 const Measurements=lazy(()=>import('./measurements').then(m=>({default:m.Measurements})))
+const ProjectVersions=lazy(()=>import('./project-versions').then(m=>({default:m.ProjectVersions})))
 const emptyPortfolio={projects:[],summary:[],members:[]}
 const known=new Set(modules.map(m=>m[0]))
 function readRoute(){
@@ -207,6 +208,7 @@ function App(){
     else if(tab==='source')content=<Research key={pid} {...shared} save={save}/>
     else if(tab==='files')content=<Files {...shared}/>
     else if(tab==='team')content=<Team {...shared}/>
+    else if(tab==='versions')content=<ProjectVersions key={pid} {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>
     else content=<Collection key={tab} type={tab} {...shared}/>
   }else if(admin&&tab==='admin')content=<Admin user={user} notify={notify}/>
@@ -245,8 +247,8 @@ function App(){
     </Modal>}
     <Suspense fallback={null}>{data&&can('dataset')&&modal?.type==='dataset'&&(lite
       ?<LiteDatasetEditor key={modal.record?.id||'new-dataset'} model={modal} view={data} save={save} close={close}/>
-      :<DatasetEditor key={modal.record?.id||'new-dataset'} model={modal} view={data} save={save} remove={remove} close={close}/>)}
-    {data&&modal&&allowedRecord(modal.type)&&!['presentation','dataset','account','join','new-project','edit-project','columns','project-menu','notifications'].includes(modal.type)&&<RecordEditor key={modal.type+':' +(modal.record?.id||'new')} model={modal} view={data} user={preview?{...user,role:'student'}:user} save={save} remove={remove} create={create} upload={upload} close={close} openRecord={item=>edit(item.type,item)} allowedRecord={allowedRecord} guided={presentation.taskDetail==='guided'} lite={lite}/>}</Suspense>
+      :<DatasetEditor key={modal.record?.id||'new-dataset'} model={modal} view={data} save={save} remove={remove} close={close} refresh={refresh} user={preview?{...user,role:'student'}:user}/>)}
+    {data&&modal&&allowedRecord(modal.type)&&!['presentation','dataset','account','join','new-project','edit-project','columns','project-menu','notifications'].includes(modal.type)&&<RecordEditor key={modal.type+':' +(modal.record?.id||'new')} model={modal} view={data} user={preview?{...user,role:'student'}:user} save={save} remove={remove} create={create} upload={upload} close={close} openRecord={item=>edit(item.type,item)} allowedRecord={allowedRecord} refresh={refresh} guided={presentation.taskDetail==='guided'} lite={lite}/>}</Suspense>
   </div>
 }
 createRoot(document.getElementById('root')).render(<App/>)

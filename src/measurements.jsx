@@ -4,10 +4,11 @@ import Papa from 'papaparse'
 import { ChartNoAxesCombined, Download, Plus, Trash2, Upload } from 'lucide-react'
 import { Empty, Field, Heading, IconButton, Modal, NewButton, Panel, download, number, useAsync } from './shared'
 
-const numeric=value=>{
-  const text=String(value??'').trim().replace(',','.')
-  return text&&Number.isFinite(Number(text))?Number(text):null
-}
+import { numeric } from '../server/measurement-schema.mjs'
+import { MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
+import { summarize, histogram } from './measurement-analysis.mjs'
+import { RecordHistory } from './record-history'
+
 const label=col=>col?col.name+(col.unit?' ['+col.unit+']':''):''
 function fit(points,degree){
   if(points.length<=degree)return null
@@ -28,7 +29,7 @@ function fit(points,degree){
   const mean=points.reduce((sum,p)=>sum+p.y,0)/points.length
   const total=points.reduce((sum,p)=>sum+(p.y-mean)**2,0)
   const residual=points.reduce((sum,p)=>sum+(p.y-predict(p.x))**2,0)
-  return {fit:Array.from({length:degree===1?2:45},(_,i)=>{const x=low+(high-low)*i/(degree===1?1:44);return {x,y:predict(x)}}),r2:total?1-residual/total:null,coeff,center,scale}
+  return {fit:Array.from({length:degree===1?2:45},(_,i)=>{const x=low+(high-low)*i/(degree===1?1:44);return {x,y:predict(x)}}),r2:total?1-residual/total:null,coeff,center,scale,predict}
 }
 const bars={
   id:'jufoErrorBars',
@@ -49,41 +50,118 @@ const bars={
     ctx.restore()
   }
 }
+const boxes={
+  id:'jufoBoxes',
+  afterDatasetsDraw(chart,unused,{groups}){
+    if(!groups?.length)return
+    const {ctx,scales}=chart
+    ctx.save()
+    ctx.strokeStyle='#0caa76'
+    ctx.fillStyle='#12b98145'
+    ctx.lineWidth=2
+    groups.forEach(({summary},index)=>{
+      const x=scales.x.getPixelForValue(index+1)
+      const y=value=>scales.y.getPixelForValue(value)
+      const left=x-18,right=x+18
+      ctx.fillRect(left,y(summary.q3),right-left,y(summary.q1)-y(summary.q3))
+      ctx.strokeRect(left,y(summary.q3),right-left,y(summary.q1)-y(summary.q3))
+      ctx.beginPath()
+      for(const [x1,y1,x2,y2] of [[left,y(summary.median),right,y(summary.median)],[x,y(summary.low),x,y(summary.q1)],[x,y(summary.q3),x,y(summary.high)],[x-9,y(summary.low),x+9,y(summary.low)],[x-9,y(summary.high),x+9,y(summary.high)]]){
+        ctx.moveTo(x1,y1);ctx.lineTo(x2,y2)
+      }
+      ctx.stroke()
+      summary.outliers.forEach(value=>{ctx.beginPath();ctx.arc(x,y(value),4,0,2*Math.PI);ctx.stroke()})
+    })
+    ctx.restore()
+  }
+}
+
 function Plot({data,compare,options,chartRef}){
   const canvas=useRef()
   const columns=data.columns
-  const pointsFor=(table,x,y,error)=>table?.rows?.flatMap(row=>{
-    const a=numeric(row[x]), b=numeric(row[y]), e=numeric(row[error])
-    if(a===null||b===null)return []
-    return [{x:a,y:b,error:e===null?null:Math.abs(e)}]
+  const yColumn=columns[options.y]
+  const xLabel=options.xLabel||(options.x==='index'?'Messungsnummer':label(columns[options.x]))
+  const pointsFor=(table,x,y,error)=>table?.rows?.flatMap((row,index)=>{
+    const a=x==='index'?index+1:numeric(row[x]), b=numeric(row[y])
+    const deviation=error===''?numeric(table.columns[y]?.uncertainty):numeric(row[error])
+    return a===null||b===null?[]:[{x:a,y:b,error:deviation===null?null:Math.abs(deviation)}]
   })||[]
   const points=pointsFor(data,options.x,options.y,options.error)
-  const comparison=pointsFor(compare,options.cx,options.cy,-1)
-  const regression=options.regression!=='0'?fit(points,Number(options.regression)):null
-  const avg=points.length?points.reduce((sum,p)=>sum+p.y,0)/points.length:null
-  const deviation=points.length>1?Math.sqrt(points.reduce((sum,p)=>sum+(p.y-avg)**2,0)/(points.length-1)):null
+  const comparison=pointsFor(compare,options.cx,options.cy,'')
+  const distribution=options.type==='Boxplot'||options.type==='Histogramm'
+  const residual=options.type==='Residuen'
+  const degree=Number(options.regression)||(residual?1:0)
+  const regression=!distribution&&degree?fit(points,degree):null
+  const samples=data.rows.map(row=>numeric(row[options.y])).filter(value=>value!==null)
+  const summary=summarize(distribution?samples:points.map(point=>point.y))
+  const grouped=new Map()
+  if(options.type==='Boxplot'&&options.group!==''){
+    for(const row of data.rows){
+      const value=numeric(row[options.y]), group=row[options.group]||'Ohne Angabe'
+      if(value!==null){
+        if(!grouped.has(group))grouped.set(group,[])
+        grouped.get(group).push(value)
+      }
+    }
+  }
+  const groups=grouped.size?[...grouped].slice(0,20).map(([name,values])=>({name,summary:summarize(values)})):summary?[{name:data.title,summary}]:[]
+  const chartTitle=distribution?options.type+': '+label(yColumn):'Diagramm: '+label(yColumn)+' gegen '+xLabel
   useEffect(()=>{
     if(!canvas.current)return
-    const type=options.type==='Balken'?'bar':options.type==='Linie'?'line':'scatter'
-    const series=[{label:data.title,data:points,backgroundColor:'#22c55e99',borderColor:'#22c55e',showLine:type==='line',pointRadius:4},...(compare?[{label:compare.title,data:comparison,backgroundColor:'#38bdf899',borderColor:'#38bdf8',showLine:type==='line'}]:[]),...(regression?[{type:'line',label:'Regression',data:regression.fit,borderColor:'#f59e0b',borderDash:[5,4],pointRadius:0,showLine:true}]:[])]
+    const isBox=options.type==='Boxplot', isHistogram=options.type==='Histogramm'
+    const type=options.type==='Balken'||isHistogram?'bar':options.type==='Linie'?'line':'scatter'
     const palette=getComputedStyle(canvas.current)
     const ink=palette.getPropertyValue('--text').trim()
     const muted=palette.getPropertyValue('--muted').trim()
     const frame=palette.getPropertyValue('--frame').trim()
-    const chart=new Chart(canvas.current,{type,data:{datasets:series},plugins:[bars],options:{animation:false,responsive:true,maintainAspectRatio:false,parsing:true,color:ink,scales:{
-      x:{type:'linear',title:{display:true,text:options.xLabel||label(columns[options.x]),color:muted},ticks:{color:muted},grid:{color:frame}},
-      y:{title:{display:true,text:options.yLabel||label(columns[options.y]),color:muted},ticks:{color:muted},grid:{color:frame},...(points.some(p=>p.error!=null)?{suggestedMin:Math.min(...points.map(p=>p.y-(p.error||0))),suggestedMax:Math.max(...points.map(p=>p.y+(p.error||0)))}:{})}
-    }}})
+    const mainData=isBox?groups.flatMap(({summary},i)=>[{x:i+1,y:summary.min},{x:i+1,y:summary.max}]):isHistogram?histogram(samples,summary):residual&&regression?points.map(point=>({x:point.x,y:point.y-regression.predict(point.x)})):residual?[]:points
+    const series=[{label:data.title,data:mainData,backgroundColor:'#22c55e99',borderColor:'#22c55e',showLine:type==='line',pointRadius:isBox?0:4},
+      ...(!distribution&&!residual&&compare?[{label:compare.title,data:comparison,backgroundColor:'#38bdf899',borderColor:'#38bdf8',showLine:type==='line'}]:[]),
+      ...(!residual&&regression?[{type:'line',label:'Regression',data:regression.fit,borderColor:'#f59e0b',borderDash:[5,4],pointRadius:0,showLine:true}]:[])]
+    const chart=new Chart(canvas.current,{type,data:{datasets:series},plugins:[bars,boxes],options:{animation:false,responsive:true,maintainAspectRatio:false,parsing:true,color:ink,
+      plugins:{jufoBoxes:{groups:isBox?groups:[]},legend:{display:!isBox&&!isHistogram},tooltip:{enabled:!isBox,callbacks:isHistogram?{title:items=>{
+        const item=items[0]?.raw
+        if(!item)return ''
+        return item.from===undefined?number.format(item.x):number.format(item.from)+' – '+number.format(item.to)
+      }}:undefined}},
+      scales:{
+        x:{type:'linear',title:{display:!isBox,text:isHistogram?label(yColumn):xLabel,color:muted},ticks:{color:muted,...(isBox?{stepSize:1,callback:i=>groups[i-1]?.name||''}:{})},grid:{color:frame},...(isBox?{min:0,max:groups.length+1}:{})},
+        y:{title:{display:true,text:isHistogram?'Häufigkeit':residual?'Residuen':options.yLabel||label(yColumn),color:muted},ticks:{color:muted,...(isHistogram?{precision:0}:{})},grid:{color:frame},...(!distribution&&!residual&&points.some(p=>p.error!=null)?{suggestedMin:Math.min(...points.map(p=>p.y-(p.error||0))),suggestedMax:Math.max(...points.map(p=>p.y+(p.error||0)))}:{})}
+      }
+    }})
     chartRef.current=chart
     return ()=>{chartRef.current=null;chart.destroy()}
   })
-  return <><div className="plot"><canvas ref={canvas} role="img" aria-label={'Diagramm: '+label(columns[options.y])+' gegen '+label(columns[options.x])}/></div><div className="measure-stats"><span>{points.length} Messpunkte</span><span>Mittelwert <b>{avg===null?'–':number.format(avg)}</b></span><span>Stichproben-Standardabweichung <b>{deviation===null?'–':number.format(deviation)}</b></span>{regression&&<span>R² <b>{regression.r2===null?'–':number.format(regression.r2)}</b></span>}</div>{regression&&<p className="muted small">Fit mit z = (x − {number.format(regression.center)}) / {number.format(regression.scale)}: ŷ = {regression.coeff.map((c,i)=>number.format(c)+(i?' · z'+(i===2?'²':''):'')).join(' + ')}</p>}</>
+  const format=value=>value===null?'–':number.format(value)
+  const reference=numeric(options.reference)
+  const difference=summary&&reference!==null?Math.abs(summary.mean-reference):null
+  return <>
+    <div className="plot"><canvas ref={canvas} role="img" aria-label={chartTitle}/></div>
+    {!summary&&<p className="muted">Für diese Ansicht fehlen gültige Zahlenwerte.</p>}
+    {residual&&!regression&&<p className="muted">Für die gewählte Regression fehlen genügend unterschiedliche X-Werte.</p>}
+    {summary&&<div className="measure-stats">
+      <span>{summary.count} {summary.count===1?'Wert':'Werte'}</span><span>Mittelwert <b>{format(summary.mean)}</b></span>
+      <span>Median <b>{format(summary.median)}</b></span>
+      <span>Stichproben-Standardabweichung <b>{format(summary.sd)}</b></span>
+      <span>Standardfehler des Mittelwerts <b>{format(summary.sem)}</b></span>
+      <span>Min–Max <b>{format(summary.min)} bis {format(summary.max)}</b></span>
+      {difference!==null&&<span>Absolute Abweichung zum Referenzwert <b>{format(difference)} {yColumn?.unit}</b></span>}
+      {difference!==null&&reference!==0&&<span>Relative Abweichung <b>{format(difference/Math.abs(reference)*100)} %</b></span>}
+      {regression&&<span>R² <b>{format(regression.r2)}</b></span>}
+    </div>}
+    {options.type==='Boxplot'&&summary&&<div className="measure-stats">{groups.map(({name,summary:stats})=><span key={name}>{name} · Q1 <b>{format(stats.q1)}</b> · Median <b>{format(stats.median)}</b> · Q3 <b>{format(stats.q3)}</b> · {stats.outliers.length} mögliche Ausreißer</span>)}{grouped.size>20&&<span>Die ersten 20 Gruppen werden dargestellt.</span>}</div>}
+    {!distribution&&!residual&&yColumn?.uncertainty&&options.error===''&&<p className="muted small">Fehlerbalken zeigen die hinterlegte Standardunsicherheit ± {yColumn.uncertainty} {yColumn.unit}.</p>}
+    {regression&&<p className="muted small">Fit mit z = (x − {format(regression.center)}) / {format(regression.scale)}: ŷ = {regression.coeff.map((c,i)=>format(c)+(i?' · z'+(i===2?'²':''):'')).join(' + ')}</p>}
+  </>
 }
-export function DatasetEditor({model,view,save,remove,close}){
+export function DatasetEditor({model,view,save,remove,close,refresh,user}){
   const record=model.record
-  const [d,set]=useState(()=>structuredClone(record?.data||{title:'',columns:[{name:'x',unit:''},{name:'y',unit:''}],rows:[['','']],links:[]}))
-  const [mode,setMode]=useState('Tabelle'),[confirm,setConfirm]=useState(false)
-  const [o,setOptions]=useState({type:'Punkte',x:'0',y:'1',error:'',regression:'0',compare:'',cx:'0',cy:'1',xLabel:'',yLabel:''})
+  const [d,set]=useState(()=>structuredClone(record?.data||{title:'',columns:[{name:'x',unit:''},{name:'y',unit:''}],rows:[['','']],links:[],...model.defaults}))
+  const [mode,setMode]=useState(model.defaults?.mode||'Tabelle'),[confirm,setConfirm]=useState(false)
+  const [o,setOptions]=useState(()=>{
+    const numericColumns=d.columns.flatMap((column,index)=>!column.kind||column.kind==='number'?[String(index)]:[])
+    return {type:'Punkte',x:numericColumns.length>1?numericColumns[0]:'index',y:numericColumns[1]||numericColumns[0]||'0',error:'',regression:'0',reference:'',compare:'',group:'',cx:'0',cy:'1',xLabel:'',yLabel:''}
+  })
   const action=useAsync(),input=useRef(),chart=useRef()
   const archived=view.project.data.archived
   const compare=view.records.find(r=>r.id===o.compare)?.data
@@ -92,6 +170,16 @@ export function DatasetEditor({model,view,save,remove,close}){
   const chartField=(k,l,options)=><Field key={k} label={l} value={o[k]} onChange={v=>setOptions(old=>({...old,[k]:v}))} options={options}/>
   function addColumn(){set(old=>({...old,columns:[...old.columns,{name:'Spalte '+(old.columns.length+1),unit:''}],rows:old.rows.map(r=>[...r,''])}))}
   function dropColumn(i){set(old=>({...old,columns:old.columns.filter((_,j)=>i!==j),rows:old.rows.map(r=>r.filter((_,j)=>i!==j))}))}
+  function moveColumn(from,to){
+    const swap=items=>items.map((item,index)=>index===from?items[to]:index===to?items[from]:item)
+    set(old=>({...old,columns:swap(old.columns),rows:old.rows.map(swap)}))
+    const index=value=>Number(value)===from&&value!==''?String(to):Number(value)===to&&value!==''?String(from):value
+    setOptions(old=>({...old,x:index(old.x),y:index(old.y),error:index(old.error),group:index(old.group)}))
+  }
+  function removeField(index){
+    if(d.rows.some(row=>row[index])&&!window.confirm('Dieses Feld enthält Messwerte. Feld und zugehörige Werte aus dem Entwurf entfernen?'))return
+    dropColumn(index)
+  }
   function exportCSV(){download('JuFo-Messdaten.csv',Papa.unparse({fields:d.columns.map(label),data:d.rows},{delimiter:';',escapeFormulae:true}),'text/csv;charset=utf-8')}
   function importCSV(file){
     if(!file)return
@@ -107,14 +195,35 @@ export function DatasetEditor({model,view,save,remove,close}){
   }
   function saveImage(){if(!chart.current)return;const href=chart.current.toBase64Image();const a=document.createElement('a');a.href=href;a.download='JuFo-Diagramm.png';a.click()}
   return <Modal module="dataset" title={record?'Messreihe bearbeiten':'Messreihe anlegen'} close={close} wide>
-    <form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{await save('dataset',d,record);close()})}}>
+    <form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{await save('dataset',{...d,columns:prepareColumns(d.columns)},record);close()})}}>
       <Field label="Titel" value={d.title} onChange={v=>change('title',v)} required disabled={archived}/>
-      <div className="toolbar"><div className="tabs">{['Tabelle','Diagramm'].map(t=><button type="button" key={t} onClick={()=>setMode(t)} className={mode===t?'selected':''}>{t}</button>)}</div><div className="actions">{mode==='Tabelle'?<><button className="btn" type="button" onClick={exportCSV}><Download size={16}/> CSV</button>{!archived&&<><button className="btn" type="button" onClick={()=>input.current.click()}><Upload size={16}/> CSV laden</button><input ref={input} type="file" accept=".csv,text/csv" hidden onChange={e=>importCSV(e.target.files[0])}/></>}</>:<button className="btn" type="button" onClick={saveImage}><Download size={16}/> PNG</button>}</div></div>
+      <div className="toolbar"><div className="tabs">{['Tabelle','Messaufbau','Diagramm'].map(t=><button type="button" key={t} onClick={()=>setMode(t)} className={mode===t?'selected':''}>{t}</button>)}</div><div className="actions">{mode==='Tabelle'?<><button className="btn" type="button" onClick={exportCSV}><Download size={16}/> CSV</button>{!archived&&<><button className="btn" type="button" onClick={()=>input.current.click()}><Upload size={16}/> CSV laden</button><input ref={input} type="file" accept=".csv,text/csv" hidden onChange={e=>importCSV(e.target.files[0])}/></>}</>:mode==='Diagramm'&&<button className="btn" type="button" onClick={saveImage}><Download size={16}/> PNG</button>}</div></div>
       {mode==='Tabelle'?<>
-        <div className="data-scroll"><table className="data-grid"><thead><tr><th scope="col">#</th>{d.columns.map((c,i)=><th key={i} scope="col"><div className="row"><input aria-label={'Name Spalte '+(i+1)} placeholder="Spaltenname" value={c.name} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,name:e.target.value}:x))} disabled={archived} required/><input aria-label={'Einheit Spalte '+(i+1)} placeholder="Einheit" value={c.unit} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,unit:e.target.value}:x))} disabled={archived}/>{!archived&&d.columns.length>1&&<IconButton icon={Trash2} label={'Spalte '+(i+1)+' löschen'} onClick={()=>dropColumn(i)}/>}</div></th>)}{!archived&&<th/>}</tr></thead><tbody>{d.rows.map((row,i)=><tr key={i}><th scope="row">{i+1}</th>{d.columns.map((c,j)=><td key={j}><input aria-label={c.name+', Zeile '+(i+1)} inputMode="decimal" value={row[j]??''} disabled={archived} onChange={e=>{const value=e.target.value;set(old=>({...old,rows:old.rows.map((r,k)=>i===k?r.map((x,l)=>j===l?value:x):r)}))}}/></td>)}{!archived&&<td><IconButton icon={Trash2} label={'Zeile '+(i+1)+' löschen'} onClick={()=>change('rows',d.rows.filter((_,j)=>j!==i))}/></td>}</tr>)}</tbody></table></div>
-        {!archived&&<div className="actions"><button type="button" className="btn" disabled={d.rows.length>=5000} onClick={()=>change('rows',[...d.rows,d.columns.map(()=>'')])}><Plus size={16}/> Zeile</button><button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Spalte</button></div>}
+        <div className="data-scroll"><table className="data-grid"><thead><tr><th scope="col">#</th>{d.columns.map((c,i)=><th key={i} scope="col"><div className="row"><input aria-label={'Name Spalte '+(i+1)} placeholder="Spaltenname" value={c.name} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,name:e.target.value}:x))} disabled={archived} required/><input aria-label={'Einheit Spalte '+(i+1)} placeholder="Einheit" value={c.unit} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,unit:e.target.value}:x))} disabled={archived}/>{!archived&&d.columns.length>1&&<IconButton icon={Trash2} label={'Spalte '+(i+1)+' löschen'} onClick={()=>dropColumn(i)}/>}</div></th>)}{!archived&&<th/>}</tr></thead><tbody>{d.rows.map((row,i)=><tr key={i}><th scope="row">{i+1}</th>{d.columns.map((c,j)=><td key={j}><MeasurementField column={prepareColumns([c])[0]} label={c.name+', Zeile '+(i+1)} value={row[j]??''} disabled={archived} onChange={value=>set(old=>({...old,rows:old.rows.map((r,k)=>i===k?r.map((cell,l)=>j===l?value:cell):r)}))}/></td>)}{!archived&&<td><IconButton icon={Trash2} label={'Zeile '+(i+1)+' löschen'} onClick={()=>change('rows',d.rows.filter((_,j)=>j!==i))}/></td>}</tr>)}</tbody></table></div>
+        {!archived&&<div className="actions"><button type="button" className="btn" disabled={d.rows.length>=5000} onClick={()=>change('rows',[...d.rows,d.columns.map(()=>'')])}><Plus size={16}/> Zeile</button>{d.rows.length>0&&d.columns.some(column=>column.repeat)&&<button type="button" className="btn" disabled={d.rows.length>=5000} onClick={()=>change('rows',[...d.rows,d.columns.map((column,i)=>column.repeat?d.rows.at(-1)[i]||'':'')])}>Messung wiederholen</button>}<button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Spalte</button></div>}
+      </>:mode==='Messaufbau'?<>
+        <SchemaEditor columns={d.columns} change={columns=>change('columns',columns)} disabled={archived} move={moveColumn} remove={removeField}/>
+        {!archived&&<button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Feld hinzufügen</button>}
       </>:<>
-        <div className="form-grid">{chartField('type','Diagrammtyp',['Punkte','Linie','Balken'])}{chartField('regression','Regression',[['0','Keine'],['1','Linear'],['2','Quadratisch']])}{chartField('x','X-Spalte',opts(d.columns))}{chartField('y','Y-Spalte',opts(d.columns))}{chartField('xLabel','X-Achsentitel')}{chartField('yLabel','Y-Achsentitel')}{chartField('error','Y-Fehlerbalken',[['','Keine'],...opts(d.columns)])}{chartField('compare','Vergleichsreihe',[['','Keine'],...view.records.filter(r=>r.type==='dataset'&&r.id!==record?.id).map(r=>[r.id,r.data.title])])}{compare&&chartField('cx','Vergleich X',opts(compare.columns))}{compare&&chartField('cy','Vergleich Y',opts(compare.columns))}</div>
+        <div className="form-grid">
+          {chartField('type','Diagrammtyp',['Punkte','Linie','Balken','Boxplot','Histogramm','Residuen'])}
+          {chartField('y','Y-Spalte',opts(d.columns))}
+          {o.type==='Boxplot'&&chartField('group','Gruppieren nach',[['','Keine'],...opts(d.columns)])}
+          {o.type!=='Boxplot'&&o.type!=='Histogramm'&&<>
+            {chartField('x','X-Spalte',[['index','Messungsnummer'],...opts(d.columns)])}
+            {chartField('regression','Regression',[['0',o.type==='Residuen'?'Linear (Standard)':'Keine'],['1','Linear'],['2','Quadratisch']])}
+            {chartField('xLabel','X-Achsentitel')}{chartField('yLabel','Y-Achsentitel')}
+            {o.type!=='Residuen'&&<>
+              {chartField('error','Y-Fehlerbalken',[['','Hinterlegte Spaltenunsicherheit'],...opts(d.columns)])}
+              {chartField('compare','Vergleichsreihe',[['','Keine'],...view.records.filter(r=>r.type==='dataset'&&r.id!==record?.id).map(r=>[r.id,r.data.title])])}
+              {compare&&chartField('cx','Vergleich X',opts(compare.columns))}{compare&&chartField('cy','Vergleich Y',opts(compare.columns))}
+            </>}
+          </>}
+        </div>
+        <details>
+          <summary>Abweichung vom Referenzwert</summary>
+          <Field label="Referenzwert der Y-Spalte" value={o.reference} onChange={reference=>setOptions(old=>({...old,reference}))} inputMode="decimal"/>
+        </details>
         <Plot data={d} compare={compare} options={o} chartRef={chart}/>
       </>}
       <Field label="Experiment verknüpfen" value={d.links?.[0]} onChange={v=>change('links',v?[v]:[])} options={[[ '', '—'],...view.records.filter(r=>r.type==='experiment').map(r=>[r.id,r.data.title])]} disabled={archived}/>
@@ -122,6 +231,7 @@ export function DatasetEditor({model,view,save,remove,close}){
       {!archived&&<div className="form-footer">{record&&<button type="button" className="btn danger" onClick={()=>setConfirm(!confirm)}><Trash2 size={16}/> Löschen</button>}<button className="btn primary" disabled={action.busy}>{action.busy?'Speichert …':'Speichern'}</button></div>}
       {confirm&&<div className="message">Messreihe dauerhaft löschen? <button className="btn danger" type="button" disabled={action.busy} onClick={()=>action.run(async()=>{await remove(record);close()})}>Löschen bestätigen</button></div>}
     </form>
+    {record&&<RecordHistory project={view.project} record={record} onRestore={user.role!=='student'?async()=>{await refresh();close()}:null}/>}
   </Modal>
 }
 export function Measurements({view,edit}){

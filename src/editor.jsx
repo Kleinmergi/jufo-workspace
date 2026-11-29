@@ -1,3 +1,5 @@
+import { SensorFields } from './sensor-fields'
+import { RecordHistory } from './record-history'
 import { recordModule } from './presentation'
 import React,{useEffect,useState} from 'react'
 import Markdown from 'react-markdown'
@@ -47,9 +49,9 @@ function SelectMany({label,choices,value=[],set,disabled}){
   if(!choices.length)return null
   return <div className="selection"><button type="button" className="btn" onClick={()=>setExpanded(!expanded)} aria-expanded={expanded}><Link2 size={15}/>{label}{value.length>0&&<span className="badge">{value.length}</span>}</button>{expanded&&<div className="selection-options">{choices.map(([id,title])=><label key={id}><input type="checkbox" checked={value.includes(id)} disabled={disabled} onChange={e=>set(e.target.checked?[...value,id]:value.filter(x=>x!==id))}/>{title}</label>)}</div>}</div>
 }
-export function RecordEditor({model,view,user,save,remove,create,upload,close,openRecord,guided=false,lite=false,allowedRecord=()=>true}){
+export function RecordEditor({model,view,user,save,remove,create,upload,close,openRecord,refresh,guided=false,lite=false,allowedRecord=()=>true}){
   const {record,type,defaults}=model
-  const [d,set]=useState(()=>({...({task:{status:'open',priority:'Normal',progress:0},event:{date:today(),eventType:'Projekttreffen'},milestone:{date:today()},journal:{date:today(),blocks:[{type:'Text',text:''}]},report:{position:view.records.filter(r=>r.type==='report').length,blocks:[{type:'Text',text:''}]},source:{type:'Webseite'},onenote:{kind:'Notizbuch'}}[type]||{}),...defaults,...record?.data}))
+  const [d,set]=useState(()=>({...({task:{status:'open',priority:'Normal',progress:0},event:{date:today(),eventType:'Projekttreffen'},milestone:{date:today()},journal:{date:today(),blocks:[{type:'Text',text:''}]},report:{position:view.records.filter(r=>r.type==='report').length,blocks:[{type:'Text',text:''}]},source:{type:'Webseite'},sensor:{stage:'Entwurf'},onenote:{kind:'Notizbuch'}}[type]||{}),...defaults,...record?.data}))
   const [confirm,setConfirm]=useState(false),[history,setHistory]=useState(null)
   const action=useAsync()
   const disabled=view.project.data.archived||(['comment','message'].includes(type)&&record&&record.author!==user.id&&user.role==='student')
@@ -81,7 +83,7 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
     </div>
     <SelectMany label="Vorgängeraufgaben" choices={records.filter(r=>r.type==='task').map(r=>[r.id,r.data.title])} value={d.dependencies} set={v=>change('dependencies',v)} disabled={working}/>
   </>
-  return <Modal module={recordModule[type]} title={(typeNames[type]||type)+(record?' bearbeiten':' anlegen')} close={close} wide={['journal','experiment','report'].includes(type)}>
+  return <Modal module={recordModule[type]} title={(typeNames[type]||type)+(record?' bearbeiten':' anlegen')} close={close} wide={['journal','experiment','report','sensor'].includes(type)}>
     <form className={lite?"form lite-entry-form":"form"} onSubmit={e=>{e.preventDefault();action.run(async()=>{await save(type,d,record);close()})}}> 
       {input('title','Titel','text',{required:true,maxLength:240,autoFocus:!lite})}
       {type==='task'&&<>
@@ -105,6 +107,7 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
       {!lite&&['journal','report'].includes(type)&&<BlockEditor blocks={d.blocks||[]} update={v=>change('blocks',v)} view={view} upload={upload} readOnly={disabled}/>}
       {type==='source'&&<><div className="form-grid">{input('type','Quellenart','text',{options:['Webseite','Buch','Fachartikel','Video','Interview','Dokument']})}{input('author','Verfasser/in')}{input('published','Erscheinungsdatum','date')}{input('accessed','Abrufdatum','date')}</div>{input('url','Webadresse','url')}{input('tags','Schlagwörter')}{input('summary','Zusammenfassung','textarea')}{input('notes','Gemeinsame Notizen','textarea')}</>}
       {type==='source'&&<SelectMany label="Projekt-PDFs verknüpfen" choices={sourcePdfs.map(pdf=>[pdf.id,pdf.data.title])} value={(d.links||[]).filter(id=>pdfIds.has(id))} set={ids=>change('links',[...(d.links||[]).filter(id=>!pdfIds.has(id)),...ids])} disabled={working}/>}
+      {type==='sensor'&&<SensorFields data={d} change={change} disabled={working} input={input}/>}
       {type==='experiment'&&<div className="form-grid">{experimentFields.map(([k,l])=>input(k,l,'textarea',{rows:3}))}</div>}
       {type==='onenote'&&<>{input('kind','Linktyp','text',{options:['Notizbuch','Abschnitt','Seite']})}{input('url','OneNote-Link','url',{required:true})}{input('description','Beschreibung','textarea')}</>}
       {['folder','file'].includes(type)&&input('folder','Speicherort','text',{options:[['','Projektdateien'],...records.filter(r=>r.type==='folder').map(r=>[r.id,r.data.title])]})}
@@ -116,6 +119,7 @@ export function RecordEditor({model,view,user,save,remove,create,upload,close,op
       {confirm&&<div className="message"><p>„{d.title}“ dauerhaft löschen?</p><button type="button" className="btn danger" disabled={working} onClick={()=>action.run(async()=>{await remove(record);close()})}>Löschen bestätigen</button></div>}
     </form>
     {!lite&&record&&['journal','report'].includes(type)&&<div className="editor-section"><button type="button" className="btn" onClick={()=>action.run(async()=>setHistory(history?null:await api('/projects/'+pid+'/records/'+record.id+'/history')))}><History size={16}/> Änderungsverlauf</button>{history&&<div>{history.length?history.map(v=><details key={v.version}><summary>Version {v.version} · {v.name||'Entferntes Konto'} · {clock(v.updated)}</summary><Blocks blocks={v.data.blocks} pid={pid} records={view.records}/></details>):<p className="muted">Noch keine früheren Versionen.</p>}</div>}</div>}
+    {!lite&&record&&['experiment','sensor'].includes(type)&&<RecordHistory project={view.project} record={record} onRestore={user.role!=='student'?async()=>{await refresh();close()}:null}/>}
     {!lite&&record&&['task','experiment','journal','report','source','milestone'].includes(type)&&<RecordComments view={view} record={record} user={user} create={create} edit={openRecord}/>}
   </Modal>
 }

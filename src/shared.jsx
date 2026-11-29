@@ -1,14 +1,14 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
-import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle, Cpu, GitBranch } from 'lucide-react'
 
 export const modules = [
   ['overview','Übersicht',LayoutGrid],['tasks','Aufgaben',ListTodo],['calendar','Kalender',CalendarDays],['gantt','Zeitplan',GanttChartSquare],
   ['journal','Forschungstagebuch',BookOpen],['source','Recherche',Search],['experiment','Experimente',FlaskConical],['dataset','Messdaten',ChartNoAxesCombined],
-  ['files','Dateien',FolderOpen],['team','Team',Users],['onenote','OneNote',NotebookPen],['report','Forschungsbericht',ClipboardList]
+  ['files','Dateien',FolderOpen],['team','Team',Users],['onenote','OneNote',NotebookPen],['report','Forschungsbericht',ClipboardList],['sensor','Sensorlabor',Cpu],['versions','Versionen',GitBranch]
 ]
 export const moduleArtwork = {
   tasks:'aufgaben',calendar:'kalender',gantt:'kalender',journal:'tagebuch',source:'teleskop',
-  experiment:'labor',dataset:'labor',files:'dateien',team:'dateien',onenote:'tagebuch',report:'tagebuch'
+  experiment:'labor',dataset:'labor',files:'dateien',team:'dateien',sensor:'labor',onenote:'tagebuch',report:'tagebuch'
 }
 export const ProjectModuleContext=createContext(null)
 
@@ -16,7 +16,7 @@ export function ModuleIcon({module,size=22}){
   const Icon=modules.find(([id])=>id===module)?.[2]
   return Icon?<span className="module-icon" data-module={module} aria-hidden="true"><Icon size={size}/></span>:null
 }
-export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
+export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Messgerät',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
 export const roleNames={admin:'Administration',teacher:'Lehrkraft',student:'Schülerkonto'}
 export async function api(path,options={}){
   const {method='GET',body,signal}=options

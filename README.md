@@ -28,6 +28,15 @@ Betreuende können über **Links importieren** bis zu 100 Webadressen auf einmal
 
 Die PDF-Vorschau läuft lokal im Browser. Beim Auswählen einer HTTPS-Webquelle lädt der Browser die externe Vorschau automatisch. Manche Websites blockieren die Einbettung oder haben ein festes Layout. In diesem Fall kannst du die Webseite über **Webseite im neuen Tab öffnen** ansehen und die Vorschau in JuFo schließen.
 
+## Experimente, Messlabor und Versionen
+
+- **Experimente → Messung vorbereiten** öffnet eine mit dem Experiment verknüpfte Messreihe. Im Tab **Messaufbau** legst du je Reihe nur die benötigten Felder an. Die Typen sind Zahl, Text, Auswahl, Datum und Uhrzeit. Einheit, Geräteauflösung, Standardunsicherheit, Pflichtfelder und zu übernehmende Felder lassen sich separat festlegen. Bestehende freie Tabellen bleiben nutzbar.
+- **Vorlage Himmelshelligkeit** startet mit Standort, Zeit, Bewölkung, Weihnachtsbeleuchtung, Aufnahmeparametern und Himmelshelligkeit. **Messung wiederholen** übernimmt die markierten Eingaben aus der letzten Zeile. Auf dem Handy werden die vorbereiteten Felder einzeln angezeigt.
+- **Diagramm** bietet Punkt-, Linien- und Balkendiagramme, Boxplots mit Gruppen und möglichen Ausreißern nach der 1,5-IQR-Regel, Histogramme, Residuen und Kennzahlen. Fehlerbalken verwenden die hinterlegte Standardunsicherheit oder eine gewählte Spalte mit Unsicherheiten pro Messpunkt. Ein Referenzwert ermöglicht absolute und relative Abweichungen des Mittelwerts. Standardfehler und Geräteunsicherheit werden getrennt ausgewiesen.
+- **Sensorlabor** speichert Messgeräteentwürfe mit Bauteilen, Anschlusspunkten, Messbereich, Datenformat, Abtastrate, Kalibrierung und Funktionsprüfung. Es ist ein Planungsbereich für Messgeräte.
+- Experimente, Messreihen und Messgeräte haben einen automatischen Versionsverlauf. Betreuende können eine frühere Version als neuen Bearbeitungsstand übernehmen. Im Bereich **Versionen** können sie zusätzlich beschriftete, vergleichbare Projektstände sichern. Wenn die Schule schon eine eigene Modulauswahl gespeichert hat, können Betreuende **Sensorlabor** und **Versionen** dort einschalten.
+- Unter **Versionen → Git-Lesezugriff** findest du den Clone-Befehl und kannst dir einen persönlichen Schlüssel erzeugen. Das Repository enthält die gesicherten Experimente, Messreihen und Messgeräte als JSON. Verwende im Git-Prompt `jufo` als Benutzernamen und den Schlüssel als Passwort. Mit `git fetch` rufst du weitere Stände ab. Änderungen werden in JuFo vorgenommen. Die Schlüssel sind je Projekt 30 Tage gültig und widerrufbar. Verwende auf dem V-Server HTTPS. Das Projektarchiv umfasst bis zu 50 Stände bzw. insgesamt 12 MiB und bleibt Teil der SQLite-Sicherungen.
+
 ## Werkzeuge und Austauschformate
 
 | Bereich | Umsetzung |

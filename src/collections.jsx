@@ -1,10 +1,12 @@
+import { skyColumns } from './measurement-fields'
 import React,{useState} from 'react'
-import { BookOpen, ChevronRight, ClipboardList, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Upload, Users } from 'lucide-react'
+import { BookOpen, ChevronRight, ClipboardList, Cpu, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Upload, Users } from 'lucide-react'
 import { api, Avatar, Empty, Field, Heading, Modal, NewButton, Panel, clock, download, fileSize, inOrder, pretty, roleNames, safeUrl, typeNames, useAsync } from './shared'
 import { asMarkdown, Blocks, fileUrl } from './editor'
 
 const collections={
   journal:['Forschungstagebuch','Chronologische Notizen aus der Projektarbeit.',BookOpen],
+  sensor:['Sensorlabor','Plant Messgeräte, Anschlüsse und Kalibrierung.',Cpu],
   experiment:['Experimente','Versuche planen, durchführen und auswerten.',FlaskConical],
   onenote:['OneNote','Verknüpfte Notizbücher, Abschnitte und Seiten.',NotebookPen],
   report:['Forschungsbericht','Gliederung und Entwürfe für eure schriftliche Arbeit.',ClipboardList]
@@ -33,6 +35,11 @@ export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}
         {type==='journal'&&<div className="muted small">{pretty(d.date||r.created,{day:'numeric',month:'long',year:'numeric'})}{d.time?' · '+d.time+' Uhr':''} · {members.find(m=>m.id===r.author)?.name||'Entferntes Konto'}</div>}
         {['journal','report'].includes(type)&&<Blocks blocks={d.blocks} pid={project.id} records={records}/>}
         {type==='experiment'&&<><p>{d.question||d.hypothesis||'Forschungsfrage ergänzen'}</p>{d.series&&<p className="muted small">{d.series.split('\n').filter(Boolean).length} Versuchsreihen</p>}{!archived&&<button className="btn" onClick={()=>edit('experiment',null,{...d,title:d.title+' (Kopie)'})}>Als Vorlage duplizieren</button>}</>}
+        {type==='sensor'&&<><span className="badge">{d.stage}</span><p>{d.purpose||'Messgröße ergänzen'}</p><p className="muted small">{d.pins?.length||0} Anschlüsse{d.resolution?' · Auflösung '+d.resolution:''}</p></>}
+        {type==='experiment'&&!archived&&allowedRecord('dataset')&&<div className="actions link-row">
+          <button className="btn" onClick={()=>edit('dataset',null,{title:('Messreihe · '+d.title).slice(0,240),links:[r.id],mode:'Messaufbau'})}>Messung vorbereiten</button>
+          <button className="btn" onClick={()=>edit('dataset',null,{title:('Himmelshelligkeit · '+d.title).slice(0,240),links:[r.id],columns:skyColumns,rows:[],mode:'Messaufbau'})}>Vorlage Himmelshelligkeit</button>
+        </div>}
         {type==='onenote'&&<><div className="badge">{d.kind}</div>{d.description&&<p>{d.description}</p>}</>}
         {href&&<div className="actions link-row"><a className="btn" href={href} target="_blank" rel="noreferrer">Öffnen <ExternalLink size={14}/></a></div>}
         {linked.length>0&&<div className="actions link-row">{linked.map(item=><button className="badge" key={item.id} onClick={()=>edit(item.type,item)}>{typeNames[item.type]} · {item.data.title}</button>)}</div>}

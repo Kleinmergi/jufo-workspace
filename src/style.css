@@ -686,3 +686,12 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .research-import-list{max-height:200px;overflow:auto;margin:6px 0 0;padding-inline-start:22px;overflow-wrap:anywhere}
 .research-import-list li{padding:4px 0}
 .research-import-list small{display:block}
+
+.measurement-schema{display:grid;gap:12px}
+.measurement-schema fieldset,.measurement-sensor-pins{min-width:0;border:1px solid var(--frame);border-radius:8px;padding:12px}
+.measurement-schema legend,.measurement-sensor-pins legend{font-weight:650;padding-inline:5px}
+.data-grid td .field{display:block}
+.data-grid td .field span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.data-grid td .field :is(input,select){width:100%;min-width:105px}
+.version-data{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;border:1px solid var(--frame);border-radius:8px;background:var(--card);padding:12px}
+.version-differences{margin-block:8px; padding-inline-start:24px}

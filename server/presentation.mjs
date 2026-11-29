@@ -1,4 +1,4 @@
-export const moduleKeys = ['overview','tasks','calendar','gantt','journal','source','experiment','dataset','files','team','onenote','report']
+export const moduleKeys = ['overview','tasks','calendar','gantt','journal','source','experiment','dataset','files','team','onenote','report','sensor','versions']
 export const widgetLabels = {
   metrics:'Fortschritt, Aufgaben und Meilensteine',
   milestone:'Nächster Meilenstein',
@@ -22,7 +22,7 @@ const presets = {
     widgets:['myTasks','upcoming'],layout:'illustrated',taskView:'list',taskDetail:'guided',calendarView:'list'
   },
   research: {
-    modules:['overview','tasks','calendar','journal','source','experiment','dataset','files','team'],
+    modules:['overview','tasks','calendar','journal','source','experiment','dataset','files','team','sensor','versions'],
     widgets:['myTasks','upcoming','milestone'],layout:'illustrated',taskView:'board',taskDetail:'guided',calendarView:'month'
   },
   advanced: {

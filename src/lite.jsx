@@ -1,3 +1,4 @@
+import { MeasurementField } from './measurement-fields'
 import React,{useState} from 'react'
 import { ArrowRight, BookOpen, Check, ChartNoAxesCombined, ListTodo, Plus } from 'lucide-react'
 import { Empty, Field, Heading, Modal, ModuleIcon, NewButton, Panel, TaskCheck, inOrder, isDone, pretty, today, useAsync } from './shared'
@@ -120,7 +121,8 @@ export function LiteDatasetEditor({model,view,save,close}){
       ]} onChange={value=>selectRow(Number(value))} disabled={action.busy}/>}
       {rows.length>20&&<p className="muted small">Ältere Messungen findest du in Full.</p>}
       {(!archived||editing)&&<fieldset className="lite-fields"><legend>{editing?'Messung '+(index+1):'Neue Messung'}</legend>
-        {columns.map((column,i)=><Field key={i} label={columnLabel(column)||'Spalte '+(i+1)} value={values[i]} inputMode="decimal" maxLength={180} onChange={value=>setValue(i,value)} disabled={busy}/>)}
+        {!editing&&rows.length>0&&columns.some(column=>column.repeat)&&<button type="button" className="btn" disabled={busy} onClick={()=>setValues(columns.map((column,i)=>column.repeat?rows.at(-1)[i]||'':''))}>Messung wiederholen</button>}
+        {columns.map((column,i)=><MeasurementField key={i} column={column} label={columnLabel(column)||'Spalte '+(i+1)} value={values[i]} onChange={value=>setValue(i,value)} disabled={busy}/>)}
       </fieldset>}
       {action.error&&<p className="error" role="alert">{action.error}</p>}
       {!archived&&<div className="form-footer"><button className="btn primary" disabled={busy}>{action.busy?'Speichert …':'Speichern'}</button></div>}

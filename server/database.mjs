@@ -29,6 +29,23 @@ CREATE TABLE password_resets (
   token_hash TEXT NOT NULL UNIQUE,
   expires INTEGER NOT NULL
 );
+`, `
+CREATE TABLE project_checkpoints (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  author TEXT REFERENCES users(id) ON DELETE SET NULL,
+  message TEXT NOT NULL,
+  created TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX project_checkpoints_project ON project_checkpoints(project_id,id);
+CREATE TABLE project_git_keys (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires INTEGER NOT NULL,
+  PRIMARY KEY(project_id,user_id)
+);
 `]
 export const get=(sql,...args)=>db.prepare(sql).get(...args)
 export const all=(sql,...args)=>db.prepare(sql).all(...args)

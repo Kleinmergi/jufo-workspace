@@ -5,14 +5,14 @@ RUN npm ci
 COPY index.html vite.config.js ./
 COPY public public
 COPY src src
-COPY server/presentation.mjs server/source-links.mjs server/
+COPY server/presentation.mjs server/source-links.mjs server/measurement-schema.mjs server/
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates msmtp php-cli \
+    && apt-get install -y --no-install-recommends ca-certificates git msmtp php-cli \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir /data \
     && chown node:node /data
