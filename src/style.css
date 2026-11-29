@@ -721,7 +721,6 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .sim-part.selected{stroke:var(--accent)}
 .sim-part.lit{fill:#e98739;stroke:#fff2a4}
 .sim-part-label{fill:currentColor;font:600 11px system-ui;pointer-events:none}
-.sim-part-pin{fill:currentColor;font:600 7px monospace;pointer-events:none}
 .sim-wire{fill:none;stroke-width:3;pointer-events:none;opacity:.88}
 .sim-pin{cursor:crosshair}
 .sim-pin[aria-disabled="true"]{cursor:default}
@@ -741,3 +740,9 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .sim-serial{width:100%;font-family:ui-monospace,monospace;min-height:100px;resize:vertical}
 .sim-console .field{min-width:0}
 @media(max-width:610px){.sim-controls{grid-template-columns:1fr}}
+
+.sim-part-image{pointer-events:none}
+.sim-sprite-preview{position:relative;width:100%;min-width:34px;line-height:0;isolation:isolate;background:repeating-conic-gradient(var(--frame) 0% 25%,var(--surface) 0% 50%) 50%/16px 16px;outline:1px solid var(--frame);border-radius:5px;cursor:crosshair;margin:8px auto}
+.sim-sprite-preview img{display:block;width:100%;height:100%;pointer-events:none;user-select:none}
+.sim-sprite-preview button{position:absolute;transform:translate(-50%,-50%);z-index:1;min-height:23px;padding:2px 4px;border:1px solid #76d7c8;border-radius:5px;background:#173537;color:#fff;font:600 10px/1.2 monospace}
+.sim-sprite-preview button[aria-pressed="true"]{z-index:2;border-color:#ffd258;background:#ffe28b;color:#291b00}

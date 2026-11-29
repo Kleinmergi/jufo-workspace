@@ -31,6 +31,20 @@ test('Kontakte, Spannungsquellen und eigene Sensordefinitionen',()=>{
   assert.throws(()=>cleanCircuit({...circuit,wires:[['board:A0','sensor:OUT']]}),/ungültigen Anschluss/)
 })
 
+test('PNG-Sprites und Kabelpunkte bleiben an ihren logischen Pin gebunden',()=>{
+  const data='data:image/png;base64,'+readFileSync(new URL('../public/circuit-parts/button.png',import.meta.url)).toString('base64')
+  const circuit=blankCircuit('uno')
+  circuit.parts.push({id:'bild',type:'sensor',protocol:'i2c',sprite:{data,width:1,height:1},
+    pinPositions:{SDA:[0.231245,0.7],MOSI:[0.2,0.6],SCL:[2,0.4]}})
+  circuit.wires.push(['board:A4','bild:SDA'])
+  const result=cleanCircuit(circuit)
+  assert.deepEqual(result.parts[0].sprite,{data,width:96,height:52})
+  assert.deepEqual(result.parts[0].pinPositions,{SDA:[0.2312,0.7]})
+  assert.deepEqual(result.wires,circuit.wires)
+  circuit.parts[0].sprite.data='data:image/svg+xml;base64,'+Buffer.from('<svg/>').toString('base64')
+  assert.throws(()=>cleanCircuit(circuit),/PNG/)
+})
+
 test('1-Wire-Modell liefert eigene Temperatur über den Scratchpad-Registersatz',()=>{
   let time=0,low=false,events=[]
   const device=oneWireDevice({id:'test',value:21.5},(callback,delay)=>events.push([time+delay,callback]),value=>{low=value},()=>time*16)

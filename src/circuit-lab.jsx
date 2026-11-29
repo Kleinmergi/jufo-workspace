@@ -3,6 +3,7 @@ import { Cable,Cpu,Download,Play,Plus,Save,Square,Trash2 } from 'lucide-react'
 import { api,download,Field,IconButton,Modal,useAsync } from './shared'
 import { blankCircuit,circuitVoltage,cleanCircuit,endpointIds,interfaces,lightCircuit,parts } from '../server/circuit-schema.mjs'
 import { CircuitBoard,boardNames,endpointLabel } from './circuit-board'
+import { SensorSpriteEditor } from './sensor-sprite-editor'
 import defaultHex from './unolicht.hex?raw'
 
 const partOptions=Object.entries(parts).map(([id,part])=>[id,part.name])
@@ -77,6 +78,9 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
   function modifyPart(id,changes){
     const next={...circuit,parts:circuit.parts.map(part=>part.id===id?{...part,...changes}:part)}
     if(changes.protocol){
+      const part=next.parts.find(item=>item.id===id)
+      const pins=interfaces[changes.protocol].pins
+      if(part.pinPositions)part.pinPositions=Object.fromEntries(Object.entries(part.pinPositions).filter(([pin])=>pins.includes(pin)))
       const endpoints=new Set(endpointIds(next))
       next.wires=next.wires.filter(pair=>pair.every(endpoint=>endpoints.has(endpoint)))
       if(first.startsWith(id+':'))setFirst('')
@@ -87,6 +91,10 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
     }
     if(archived){setCircuit(next);return}
     update(next)
+  }
+  function changeSprite(id,change){
+    setCircuit(previous=>({...previous,parts:previous.parts.map(part=>part.id===id?{...part,...change(part)}:part)}))
+    setDirty(true)
   }
   function removePart(){
     update({...circuit,parts:circuit.parts.filter(part=>part.id!==selected),
@@ -112,7 +120,8 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
         if(data.state.shorted){action.setError('Spannungskonflikt. Prüfe die Versorgungsleitungen und die Ausgangspins.');stop()}
       }
       next.onerror=()=>{action.setError('Der Simulator konnte nicht gestartet werden.');stop()}
-      next.postMessage({type:'start',hex,circuit:model})
+      const simulation={...model,parts:model.parts.map(({sprite,pinPositions,...part})=>part)}
+      next.postMessage({type:'start',hex,circuit:simulation})
       setActive(true)
     })
   }
@@ -204,6 +213,7 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
             {edited.type==='sensor'&&['analog','i2c','spi'].includes(edited.protocol)&&<Field label={edited.protocol==='analog'?'Ausgangsspannung (V)':'Messwert (0–65535)'}
               value={edited.value} type="number" min={0} max={edited.protocol==='analog'?circuitVoltage(circuit.board):65535}
               step={edited.protocol==='analog'?'0.01':'1'} onChange={value=>modifyPart(selected,{value:Math.max(0,Math.min(edited.protocol==='analog'?circuitVoltage(circuit.board):65535,Number(value)))})}/>}
+            <SensorSpriteEditor key={edited.id} part={edited} locked={locked} change={change=>changeSprite(edited.id,change)}/>
             {!archived&&<button className="btn danger" disabled={locked} onClick={removePart}>Bauteil entfernen</button>}
           </>}
         </section>

@@ -1,5 +1,6 @@
 import React,{useRef} from 'react'
-import { boardPins,holes,parts,pinsFor } from '../server/circuit-schema.mjs'
+import { boardPins,holes,parts } from '../server/circuit-schema.mjs'
+import { partSprite } from './circuit-sprites'
 
 const labels={ldr:'LDR',resistor:'R',led:'LED',button:'Taster',sensor:'Sensor'}
 export const boardNames={uno:'Arduino Uno R3',esp32:'ESP32 DevKitC'}
@@ -22,9 +23,16 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
     const x=pin==='+'?240:pin==='−'?476:265+col*18
     points.set(id,[x,94+(row-1)*24])
   })
-  for(const part of circuit.parts)pinsFor(part).forEach((pin,i)=>points.set(part.id+':'+pin,[part.x+((-1)**(i+1))*30,part.y-17+Math.floor(i/2)*17]))
+  const sprites=circuit.parts.map(part=>{
+    const sprite=partSprite(part)
+    const scale=Math.min(76/sprite.width,63/sprite.height)
+    const width=sprite.width*scale, height=sprite.height*scale
+    const x=part.x-width/2, y=part.y-31+(63-height)/2
+    for(const [pin,[u,v]] of sprite.points)points.set(part.id+':'+pin,[x+u*width,y+v*height])
+    return {part,sprite,x,y,width,height}
+  })
   const position=event=>new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.current.getScreenCTM().inverse())
-  return <div className="circuit-canvas"><svg ref={svg} viewBox="0 0 740 400" aria-label="Steckbrett und Mikrocontroller"
+  return <div className="circuit-canvas"><svg ref={svg} viewBox="0 0 740 420" aria-label="Steckbrett und Mikrocontroller"
     onPointerMove={event=>{
       const active=drag.current
       if(!active||event.pointerId!==active.pointer)return
@@ -43,7 +51,7 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
     {[...'ABCDE FGHIJ'].map((col,i)=>col!==' '&&<text key={col} className="sim-hole-label" x={265+i*18} y="75" textAnchor="middle">{col}</text>)}
     {Array.from({length:10},(_,i)=><text key={i} className="sim-hole-label" x="354" textAnchor="middle" y={98+i*24}>{i+1}</text>)}
     <text className="sim-board-label" x="518" y="22">Bauteile</text>
-    {circuit.parts.map(part=><g key={part.id} onPointerDown={event=>{
+    {sprites.map(({part,sprite,x,y,width,height})=><g key={part.id} onPointerDown={event=>{
       if(event.button!==0)return
       onSelect(part.id)
       if(locked)return
@@ -51,8 +59,10 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
       drag.current={id:part.id,pointer:event.pointerId,dx:part.x-point.x,dy:part.y-point.y}
       event.currentTarget.setPointerCapture(event.pointerId)
     }}>
-      <rect className={'sim-part'+(selected===part.id?' selected':'')+(leds.includes(part.id)?' lit':'')} x={part.x-31} y={part.y-29} width="62" height="68" rx="10"/>
-      <text className="sim-part-label" x={part.x} y={part.y+35} textAnchor="middle">{labels[part.type]}</text>
+      <title>{part.name||parts[part.type].name}</title>
+      <rect className={'sim-part'+(selected===part.id?' selected':'')+(leds.includes(part.id)?' lit':'')} x={part.x-39} y={part.y-34} width="78" height="77" rx="10"/>
+      <image className="sim-part-image" href={sprite.data} x={x} y={y} width={width} height={height}/>
+      <text className="sim-part-label" x={part.x} y={part.y+39} textAnchor="middle">{labels[part.type]}</text>
     </g>)}
     {circuit.wires.map(([a,b],i)=>{
       const [x1,y1]=points.get(a),[x2,y2]=points.get(b)
@@ -60,14 +70,14 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
       return <path key={a+'/'+b} d={`M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`} className="sim-wire" stroke={palette[i%palette.length]}/>
     })}
     {[...points].map(([id,[cx,cy]])=>{
-      const pin=id.split(':')[1], board=id.startsWith('board:'), part=!board&&!id.startsWith('bb:')
+      const pin=id.split(':')[1], board=id.startsWith('board:')
       return <g key={id} role="button" tabIndex={locked?-1:0} aria-disabled={locked} aria-pressed={first===id} aria-label={endpointLabel(circuit,id)}
         onKeyDown={event=>{if(['Enter',' '].includes(event.key)&&!locked){event.preventDefault();onPin(id)}}}
         onClick={()=>{if(!locked)onPin(id)}} className={'sim-pin'+(wired.has(id)?' wired':'')+(first===id?' active':'')}>
+        <title>{endpointLabel(circuit,id)}</title>
         <circle cx={cx} cy={cy} r="8" className="sim-pin-target"/>
         <circle cx={cx} cy={cy} r={board?5:4}/>
         {board&&<text className="sim-silkscreen" x={cx+(cx<100?11:-11)} y={cy+3} textAnchor={cx<100?'start':'end'}>{pin}</text>}
-        {part&&<text className="sim-part-pin" x={cx+(cx<=(circuit.parts.find(p=>p.id===id.split(':')[0]).x)?8:-8)} y={cy+3} textAnchor={cx<=(circuit.parts.find(p=>p.id===id.split(':')[0]).x)?'start':'end'}>{pin}</text>}
       </g>
     })}
   </svg></div>

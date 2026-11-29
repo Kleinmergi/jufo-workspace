@@ -26,9 +26,26 @@ export const pinsFor=part=>part.type==='sensor'?interfaces[part.protocol].pins:p
 export const endpointIds=circuit=>[...boardPins[circuit.board].map(pin=>'board:'+pin),...holes,...circuit.parts.flatMap(part=>pinsFor(part).map(pin=>part.id+':'+pin))]
 const safeNumber=(value,fallback,min,max)=>Number.isFinite(value)?Math.min(max,Math.max(min,value)):fallback
 
+export const spriteLimit=210000
+export const circuitSpriteLimit=1000000
+
+function cleanSprite(data){
+  const prefix='data:image/png;base64,'
+  if(typeof data!=='string'||data.length>spriteLimit||!data.startsWith(prefix))throw Error('Das Sensorbild muss ein PNG mit höchstens 210 kB sein.')
+  const base64=data.slice(prefix.length)
+  if(base64.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))throw Error('Das Sensorbild ist beschädigt.')
+  const bytes=atob(base64.slice(0,32))
+  if(!bytes.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR'))throw Error('Das Sensorbild ist kein gültiges PNG.')
+  const size=offset=>bytes.charCodeAt(offset)*2**24+bytes.charCodeAt(offset+1)*2**16+bytes.charCodeAt(offset+2)*256+bytes.charCodeAt(offset+3)
+  const width=size(16), height=size(20)
+  if(!width||!height||width>192||height>192)throw Error('Das Sensorbild darf höchstens 192 × 192 Pixel groß sein.')
+  return {data,width,height}
+}
+
 export function cleanCircuit(input){
   if(!input||!Object.hasOwn(boardPins,input.board)||!Array.isArray(input.parts)||!Array.isArray(input.wires)||input.parts.length>24||input.wires.length>120)throw Error('Prüfe Board, Bauteile und Leitungen der Schaltung.')
   const ids=new Set()
+  let spriteBytes=0
   const components=input.parts.map(part=>{
     if(!part||typeof part.id!=='string'||!partId.test(part.id)||['board','bb'].includes(part.id)||ids.has(part.id)||!Object.hasOwn(parts,part.type))throw Error('Die Schaltung enthält ein ungültiges Bauteil.')
     ids.add(part.id)
@@ -42,6 +59,21 @@ export function cleanCircuit(input){
       Object.assign(result,{protocol,name:text(part.name,65)||'Eigener Sensor',unit:text(part.unit,24),
         address:Math.round(safeNumber(part.address,64,8,119)),register:Math.round(safeNumber(part.register,0,0,255)),
         value:safeNumber(part.value,0,protocol==='onewire'?-55:0,protocol==='onewire'?125:protocol==='analog'?circuitVoltage(input.board):protocol==='gpio'?1:65535)})
+    }
+    if(part.sprite){
+      result.sprite=cleanSprite(part.sprite.data)
+      spriteBytes+=result.sprite.data.length
+      if(spriteBytes>circuitSpriteLimit)throw Error('Die Sensorbilder einer Schaltung dürfen zusammen höchstens 1 MB umfassen.')
+    }
+    if(part.pinPositions){
+      const points={}
+      for(const pin of pinsFor(result)){
+        const point=part.pinPositions[pin]
+        if(Array.isArray(point)&&point.length===2&&point.every(v=>Number.isFinite(v)&&v>=0&&v<=1)){
+          points[pin]=point.map(v=>Math.round(v*10000)/10000)
+        }
+      }
+      if(Object.keys(points).length)result.pinPositions=points
     }
     return result
   })
