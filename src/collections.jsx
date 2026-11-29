@@ -1,8 +1,10 @@
 import { skyColumns } from './measurement-fields'
-import React,{useState} from 'react'
+import React,{lazy,Suspense,useState} from 'react'
 import { BookOpen, ChevronRight, ClipboardList, Cpu, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Upload, Users } from 'lucide-react'
 import { api, Avatar, Empty, Field, Heading, Modal, NewButton, Panel, clock, download, fileSize, inOrder, pretty, roleNames, safeUrl, typeNames, useAsync } from './shared'
 import { asMarkdown, Blocks, fileUrl } from './editor'
+
+const CircuitLab=lazy(()=>import('./circuit-lab').then(module=>({default:module.CircuitLab})))
 
 const collections={
   journal:['Forschungstagebuch','Chronologische Notizen aus der Projektarbeit.',BookOpen],
@@ -12,11 +14,13 @@ const collections={
   report:['Forschungsbericht','Gliederung und Entwürfe für eure schriftliche Arbeit.',ClipboardList]
 }
 export const citation=({data:d})=>[d.author,d.published?.slice(0,4),d.title,d.url,d.accessed?'Abruf: '+pretty(d.accessed,{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join('. ')
-export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}){
+export function Collection({type,view,edit,save,notify,allowedRecord=()=>true}){
   const [search,setSearch]=useState('')
+  const [circuitId,setCircuitId]=useState('')
   const [title,subtitle,Icon]=collections[type]
   const {records,members,project}=view
   const archived=project.data.archived
+  const circuitRecord=records.find(record=>record.id===circuitId)
   const rows=records.filter(r=>r.type===type).sort(type==='journal'?(a,b)=>((b.data.date||b.created)+(b.data.time||'')).localeCompare((a.data.date||a.created)+(a.data.time||'')):type==='report'?(a,b)=>a.data.position-b.data.position:inOrder('title'))
   const visible=rows.filter(r=>JSON.stringify(r.data).toLowerCase().includes(search.toLowerCase()))
   const sources=records.filter(r=>r.type==='source').sort(inOrder('title'))
@@ -35,7 +39,7 @@ export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}
         {type==='journal'&&<div className="muted small">{pretty(d.date||r.created,{day:'numeric',month:'long',year:'numeric'})}{d.time?' · '+d.time+' Uhr':''} · {members.find(m=>m.id===r.author)?.name||'Entferntes Konto'}</div>}
         {['journal','report'].includes(type)&&<Blocks blocks={d.blocks} pid={project.id} records={records}/>}
         {type==='experiment'&&<><p>{d.question||d.hypothesis||'Forschungsfrage ergänzen'}</p>{d.series&&<p className="muted small">{d.series.split('\n').filter(Boolean).length} Versuchsreihen</p>}{!archived&&<button className="btn" onClick={()=>edit('experiment',null,{...d,title:d.title+' (Kopie)'})}>Als Vorlage duplizieren</button>}</>}
-        {type==='sensor'&&<><span className="badge">{d.stage}</span><p>{d.purpose||'Messgröße ergänzen'}</p><p className="muted small">{d.pins?.length||0} Anschlüsse{d.resolution?' · Auflösung '+d.resolution:''}</p></>}
+        {type==='sensor'&&<><span className="badge">{d.stage}</span><p>{d.purpose||'Messgröße ergänzen'}</p><p className="muted small">{d.pins?.length||0} Anschlüsse{d.resolution?' · Auflösung '+d.resolution:''}</p><button className="btn" onClick={()=>setCircuitId(r.id)}>Schaltung öffnen</button></>}
         {type==='experiment'&&!archived&&allowedRecord('dataset')&&<div className="actions link-row">
           <button className="btn" onClick={()=>edit('dataset',null,{title:('Messreihe · '+d.title).slice(0,240),links:[r.id],mode:'Messaufbau'})}>Messung vorbereiten</button>
           <button className="btn" onClick={()=>edit('dataset',null,{title:('Himmelshelligkeit · '+d.title).slice(0,240),links:[r.id],columns:skyColumns,rows:[],mode:'Messaufbau'})}>Vorlage Himmelshelligkeit</button>
@@ -45,6 +49,7 @@ export function Collection({type,view,edit,create,notify,allowedRecord=()=>true}
         {linked.length>0&&<div className="actions link-row">{linked.map(item=><button className="badge" key={item.id} onClick={()=>edit(item.type,item)}>{typeNames[item.type]} · {item.data.title}</button>)}</div>}
       </Panel>
     })}</div>:<Empty icon={Icon}>{search?'Keine Einträge zur Suche gefunden.':'Hier erscheinen die Einträge eures Projekts.'}</Empty>}
+  {circuitRecord&&<Suspense fallback={<p role="status">Steckbrett lädt …</p>}><CircuitLab key={circuitRecord.id} view={view} record={circuitRecord} save={save} edit={edit} notify={notify} allowedRecord={allowedRecord} close={()=>setCircuitId('')}/></Suspense>}
   </>
 }
 export function Files({view,edit,upload,notify}){

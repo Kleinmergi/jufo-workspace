@@ -17,12 +17,14 @@ import { normalizePresentation } from './presentation.mjs'
 import { captureWorkspace } from './checkpoint-content.mjs'
 import { validCodePath } from './code-path.mjs'
 import { sensorTemplate } from './sensor-templates.mjs'
+import { cleanCircuit } from './circuit-schema.mjs'
 import { gitUpload } from './project-git.mjs'
 import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
 
 const app = express()
 const derive = promisify(scrypt)
 const secure = process.env.SECURE_COOKIES !== '0'
+const unoCompiler=process.env.JUFO_UNO_COMPILER_URL
 const sessionLifetime = 7 * 86400_000
 const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','code','folder','file','onenote','report','comment','message'])
 const templateTypes = new Set(['phase','task','milestone','report'])
@@ -314,7 +316,7 @@ app.get('/api/projects/:pid',projectRoute,(req,res)=>{
   const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? AND u.enabled=1 ORDER BY u.name',pid)
   const activity=all('SELECT a.*,u.name FROM activity a LEFT JOIN users u ON u.id=a.actor WHERE a.project_id=? ORDER BY seq DESC LIMIT 100',pid)
   const seen=get('SELECT seq FROM seen WHERE project_id=? AND user_id=?',pid,req.user.id)?.seq||0
-  res.json({project:req.project,records:all('SELECT * FROM records WHERE project_id=? ORDER BY created,id',pid).map(unpack),members,activity,seen,uploadMB:uploadMB()})
+  res.json({project:req.project,records:all('SELECT * FROM records WHERE project_id=? ORDER BY created,id',pid).map(unpack),members,activity,seen,uploadMB:uploadMB(),simulatorCompiler:!!unoCompiler})
 })
 function updateProject(project,user,data,version){
   transaction(()=>{
@@ -521,6 +523,9 @@ function sanitize(type,d,pid){
     clean.content=d.content
   }
   if(type==='sensor'){
+    if(d.simulation){
+      try{clean.simulation=cleanCircuit(d.simulation)}catch(error){bad(400,error.message)}
+    }
     clean.stage=['Entwurf','Prototyp','Erprobt'].includes(d.stage)?d.stage:'Entwurf'
     clean.pins=Array.isArray(d.pins)?d.pins.slice(0,60).map(pin=>({
       from:string(pin?.from,160),to:string(pin?.to,160),note:string(pin?.note,500)
@@ -573,6 +578,23 @@ function checkCodePath(projectId,path,exclude){
     return existing===normalized||existing.startsWith(normalized+'/')||normalized.startsWith(existing+'/')
   }))bad(409,'Der Dateiname ist belegt oder kollidiert mit einem Ordner.')
 }
+app.post('/api/projects/:pid/simulation/compile',projectRoute,async(req,res)=>{
+  const record=unpack(get("SELECT data FROM records WHERE project_id=? AND id=? AND type='code'",req.project.id,string(req.body?.file,64)))
+  if(!record||!/\.ino$/i.test(record.data.title))bad(404,'Arduino-Sketch in diesem Projekt nicht gefunden.')
+  if(!unoCompiler)return res.status(503).json({error:'Der lokale Uno-Compiler ist deaktiviert. Verwende eine kompilierte HEX-Datei.'})
+  const source=record.data.content
+  if(!source.trim())bad(400,'Der Sketch ist leer.')
+  if(Buffer.byteLength(source)>256*1024)bad(413,'Der Sketch überschreitet 256 KiB.')
+  let response,result
+  try{
+    response=await fetch(unoCompiler,{method:'POST',headers:{'Content-Type':'text/plain'},
+      body:source,redirect:'error',signal:AbortSignal.timeout(45000)})
+    result=await response.json()
+  }catch{return res.status(503).json({error:'Der lokale Uno-Compiler ist gerade nicht erreichbar.'})}
+  if(!response.ok)return res.status(response.status).json({error:String(result?.error||'Der Sketch konnte nicht kompiliert werden.').slice(0,8000)})
+  if(typeof result?.hex!=='string'||result.hex.length>200000)bad(502,'Der Compiler hat keine gültige HEX-Datei geliefert.')
+  res.json({hex:result.hex})
+})
 app.post('/api/projects/:pid/sensors/from-template',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)

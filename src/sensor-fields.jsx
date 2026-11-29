@@ -1,6 +1,7 @@
 import React,{useState} from 'react'
 import { Cpu,Trash2 } from 'lucide-react'
 import { sensorBoards,sensorTemplate,standardSensors } from '../server/sensor-templates.mjs'
+import { blankCircuit,lightCircuit } from '../server/circuit-schema.mjs'
 import { Field,IconButton } from './shared'
 
 export const sensorStages=['Entwurf','Prototyp','Erprobt']
@@ -17,7 +18,8 @@ export function SensorTemplatePicker({disabled,allowSketch,onApply,onSketch}){
 
   function apply(){
     const template=sensorTemplate(board,sensor)
-    onApply(template.data)
+    const simulation=board==='uno'&&sensor==='ldr'?lightCircuit():blankCircuit(board)
+    onApply({...template.data,simulation})
     const selection={board,sensor}
     setApplied({...selection,title:template.data.title})
     setIncludeSketch(allowSketch)

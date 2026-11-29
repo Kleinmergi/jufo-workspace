@@ -131,6 +131,19 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.match(sketch.data.content,/readLightLevel/)
     const duplicate=await teacher(sensorTemplates,{method:'POST',status:201,body:sensorInput})
     assert.notEqual(duplicate.data.links[0],sketchId)
+    await student(p+'/simulation/compile',{method:'POST',status:404,body:{file:task.id}})
+    await outsider(p+'/simulation/compile',{method:'POST',status:404,body:{file:sketch.id}})
+    const simulation={board:'uno',parts:[{id:'sensor1',type:'sensor',protocol:'i2c',name:'Eigenes Luxmeter',address:64,register:12,value:240}],wires:[['board:A4','sensor1:SDA']]}
+    await student(p+'/records/'+equipment.id,{method:'PUT',status:400,body:{version:equipment.version,data:{...equipment.data,simulation:{...simulation,wires:[['board:A4','sensor1:MOSI']]}}}})
+    await student(p+'/records/'+equipment.id,{method:'PUT',body:{version:equipment.version,data:{...equipment.data,simulation}}})
+    const saved=(await teacher(p)).records.find(item=>item.id===equipment.id).data.simulation
+    assert.deepEqual(saved.wires,simulation.wires)
+    assert.equal(saved.parts[0].register,12)
+    if(process.env.JUFO_UNO_COMPILER_URL){
+      const uno=await record('code',{title:'sim/Start.ino',content:'void setup(){ Serial.begin(115200); Serial.println(42); } void loop(){}'})
+      const result=await student(p+'/simulation/compile',{method:'POST',body:{file:uno.id}})
+      assert.match(result.hex,/^:[0-9A-F]+/)
+    }
     const columns=[
       {name:'Licht',kind:'choice',choices:['an','aus'],required:true},
       {name:'Helligkeit',kind:'number',unit:'lx',uncertainty:'0,1',resolution:'0,01'},

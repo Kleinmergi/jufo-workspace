@@ -227,7 +227,7 @@ function App(){
     else if(tab==='ide')content=<IDE key={pid+':'+codeFile} {...shared} initialFile={codeFile} save={save} remove={remove}/>
     else if(tab==='versions')content=<ProjectVersions key={pid} {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>
-    else content=<Collection key={tab} type={tab} {...shared}/>
+    else content=<Collection key={tab} type={tab} {...shared} save={save}/>
   }else if(admin&&tab==='admin')content=<Admin user={user} notify={notify}/>
   else if(!portfolio)content=<Spinner/>
   else if(teacher&&tab==='portfolio-calendar')content=<CalendarView records={portfolio.summary} projects={portfolio.projects} edit={openPortfolioItem} readOnly/>

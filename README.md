@@ -35,9 +35,31 @@ Die PDF-Vorschau läuft lokal im Browser. Beim Auswählen einer HTTPS-Webquelle 
 - **Diagramm** bietet Punkt-, Linien- und Balkendiagramme, Boxplots mit Gruppen und möglichen Ausreißern nach der 1,5-IQR-Regel, Histogramme, Residuen und Kennzahlen. Fehlerbalken verwenden die hinterlegte Standardunsicherheit oder eine gewählte Spalte mit Unsicherheiten pro Messpunkt. Ein Referenzwert ermöglicht absolute und relative Abweichungen des Mittelwerts. Standardfehler und Geräteunsicherheit werden getrennt ausgewiesen.
 - **Sensorlabor** speichert Messgeräteentwürfe mit Bauteilen, Anschlusspunkten, Messbereich, Datenformat, Abtastrate, Kalibrierung und Funktionsprüfung. Unter **Messgerät → Mit einer Vorlage starten** gibt es Anschlusspläne für ESP32 DevKitC und Arduino Uno R3 mit DHT22, DS18B20, BME280, BH1750, Fotowiderstand oder einem eigenen Sensor. Vorlagen lassen sich vor dem Speichern bearbeiten. Wenn die Code-IDE im Projekt sichtbar ist, kann JuFo einen verknüpften Arduino-Sketch mit serieller CSV-Ausgabe erstellen. Zum Übertragen auf das Board den Sketch herunterladen, in der Arduino IDE in einem gleichnamigen Ordner öffnen und die oben im Sketch genannten Bibliotheken installieren. Vor dem Anschließen die Pinbelegung und Pegel am konkreten Board und Sensormodul prüfen.
 - Experimente, Messreihen, Messgeräte und Code-Dateien haben einen automatischen Versionsverlauf. Betreuende können eine frühere Version als neuen Bearbeitungsstand übernehmen. Im Bereich **Versionen** können sie zusätzlich beschriftete, vergleichbare Projektstände sichern. Wenn die Schule schon eine eigene Modulauswahl gespeichert hat, können Betreuende **Sensorlabor**, **Versionen** und **Code-IDE** dort einschalten.
-- **Code-IDE** bietet eine Ordneransicht, mehrere geöffnete Dateien, Syntaxhervorhebung und Speichern mit Strg+S bzw. Cmd+S. Lege z. B. `sensor/main.py` oder `web/index.html` an. Der Editor speichert den Quelltext im Projekt und zeigt Versionskonflikte an. Die Ausführung von Code findet außerhalb von JuFo statt.
+- **Code-IDE** bietet eine Ordneransicht, mehrere geöffnete Dateien, Syntaxhervorhebung und Speichern mit Strg+S bzw. Cmd+S. Lege z. B. `sensor/main.py` oder `web/index.html` an. Der Editor speichert den Quelltext im Projekt und zeigt Versionskonflikte an. Arduino-Uno-Sketches können im Sensorlabor im Browser ausgeführt werden.
 - **Versionen → Git-Lesezugriff** enthält die gesicherten Projektstände des ganzen Workspace. Der Forschungsbericht liegt als `forschungsbericht.md` im Hauptordner, Code unter `code/` und hochgeladene Dateien unter `dateien/`. Die übrigen Projekteinträge stehen als JSON in Ordnern nach Inhaltstyp bereit. Historische Stände vor der Erweiterung behalten ihren ursprünglichen Inhalt und ihre Git-Commit-ID.
 - Für `git clone` und `git fetch` verwende `jufo` als Benutzernamen und den persönlichen Zugriffsschlüssel als Passwort. Der Zugriff ist lesend, Änderungen werden in JuFo vorgenommen. Auf dem V-Server liegt der Git-Zugang hinter HTTPS. Die Schlüssel gelten je Projekt 30 Tage und können widerrufen werden. Im Projektarchiv sind bis zu 50 Stände und 12 MiB Versionsdaten sowie insgesamt 48 MiB unterschiedliche Datei-Inhalte möglich. Die archivierten Daten werden in den SQLite-Sicherungen mitgesichert.
+
+## Virtuelles Steckbrett im Sensorlabor
+
+Öffne im Sensorlabor ein Messgerät über **Schaltung öffnen**. Die **Uno-Lichtvorlage** zeigt den Fotowiderstand als Spannungsteiler an A0. Wähle **Simulation starten** und bewege beim Fotowiderstand den Lichtregler. Der kompilierte Sketch gibt ADC-Rohwerte der simulierten Schaltung im seriellen Monitor aus. Du kannst die Ausgabe herunterladen und als CSV in eine Messreihe importieren.
+
+- Bauteile lassen sich verschieben. Zwei angetippte Kontakte werden verbunden. Auf dem Steckbrett sind pro Reihe A–E und F–J getrennte Gruppen. Die Versorgungsschienen sind längs verbunden. Unter **Verdrahtung** gibt es dieselben Anschlüsse als Auswahllisten.
+- Unter **Bauteiltyp → Eigener Sensor** kannst du einen Namen, die Schnittstelle, die Messgröße und den veränderlichen Messwert festlegen. Du kannst gespeicherte Sensoren aus anderen Aufbauten desselben Projekts kopieren.
+- Am Arduino Uno laufen Analog-, GPIO-, I²C-, SPI- und 1-Wire-Modelle. Das generische I²C-Modell liefert einen 16-Bit-Messwert ab dem eingestellten Register. Der Arduino schreibt zuerst die Registeradresse und liest dann zwei Bytes, MSB zuerst. Das SPI-Modell verwendet Modus 0, MSB zuerst und CS aktiv LOW. Nach dem Senden der Registeradresse liest der Host zwei Bytes. Das 1-Wire-Modell bildet einen extern versorgten DS18B20 pro DQ-Leitung ab. Der Aufbau braucht einen Pull-up-Widerstand. Die passenden Pins stehen im Bauteil-Editor.
+- UART und PWM sind als Verdrahtungsvorlagen verfügbar. Für ESP32 steht die Verdrahtungsansicht zur Verfügung. Der Uno-Teil verwendet ein vereinfachtes Schaltungsmodell. Der Lichtregler gibt relative Helligkeit an.
+- Die Schaltung wird mit dem Messgerät gespeichert. Sie erscheint gemeinsam mit dem Sketch im Git-Projektstand. Die eingebaute Lichtvorlage und der Import einer lokal kompilierten Uno-`.hex`-Datei funktionieren mit der normalen JuFo-Installation.
+
+### Optionaler lokaler Compiler
+
+Mit `compose.simulation.yaml` können Mitglieder gespeicherte `.ino`-Dateien aus dem Projekt direkt im Sensorlabor auswählen und starten. Der Compiler läuft in einem eigenen Container im internen Docker-Netz. Er hat kein Projektvolume und keinen externen Port. Das Image enthält den Arduino-Uno-Core mit seinen Standardbibliotheken wie Wire und SPI. Für Sketches mit zusätzlichen Bibliotheken kannst du lokal in der Arduino IDE kompilieren und die Hex-Datei importieren.
+
+Ergänze den bereits verwendeten Compose-Befehl um `-f compose.simulation.yaml`. Für den Betrieb hinter nginx lautet er zum Beispiel:
+
+```bash
+docker compose -f compose.yaml -f compose.nginx.yaml -f compose.simulation.yaml up -d --build
+```
+
+Den mitgelieferten Sketch findest du unter [examples/Unolicht/Unolicht.ino](examples/Unolicht/Unolicht.ino). Die [Lizenz- und Quellhinweise des Simulators](public/simulator-licenses.txt) nennen die exakten Versionen und den Build-Befehl.
 
 ## Werkzeuge und Austauschformate
 

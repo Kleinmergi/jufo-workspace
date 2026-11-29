@@ -708,3 +708,36 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .ide-editor .cm-editor{min-height:420px;max-height:70vh}
 .ide-editor .cm-content{min-height:420px}
 @media(max-width:810px){.ide-layout{grid-template-columns:minmax(0,1fr)}.ide-layout .ide-tree{max-height:200px;overflow:auto}}
+
+/* The SVG depicts electrical contact geometry. Keep targets finger-sized on small screens. */
+.circuit-canvas{overflow:auto;border:1px solid var(--frame);border-radius:12px;background:radial-gradient(circle at 1px 1px,#6f847237 1px,transparent 1px) var(--surface);background-size:15px 15px}
+.circuit-canvas svg{display:block;width:100%;min-width:680px}
+.sim-pcb{fill:#0c6460;stroke:#418e86;stroke-width:2}
+.sim-silkscreen{fill:#f0fdfa;font:600 10px monospace}
+.sim-breadboard{fill:#e1dfd5;stroke:#b7b4a3;stroke-width:2}
+.sim-board-label{fill:currentColor;font:600 12px system-ui}
+.sim-hole-label{fill:#424346;font:600 10px monospace}
+.sim-part{fill:var(--surface);stroke:var(--frame);stroke-width:2;cursor:grab;touch-action:none}
+.sim-part.selected{stroke:var(--accent)}
+.sim-part.lit{fill:#e98739;stroke:#fff2a4}
+.sim-part-label{fill:currentColor;font:600 11px system-ui;pointer-events:none}
+.sim-part-pin{fill:currentColor;font:600 7px monospace;pointer-events:none}
+.sim-wire{fill:none;stroke-width:3;pointer-events:none;opacity:.88}
+.sim-pin{cursor:crosshair}
+.sim-pin[aria-disabled="true"]{cursor:default}
+.sim-pin circle{fill:#252d32;stroke:#929796;stroke-width:1}
+.sim-pin .sim-pin-target{fill:transparent;stroke:none}
+.sim-pin.wired circle:not(.sim-pin-target){fill:#446b78;stroke:#e0f2fe}
+.sim-pin.active circle:not(.sim-pin-target),.sim-pin:focus-visible circle:not(.sim-pin-target){fill:#f59e0b;stroke:#fff}
+.sim-toolbar{flex-wrap:wrap}
+.sim-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sim-controls section,.sim-console{border:1px solid var(--frame);border-radius:10px;padding:12px;align-content:start}
+.sim-controls h3,.sim-console h3{display:flex;align-items:center;gap:8px;margin:0}
+.sim-wire-select>*{min-width:0}
+.sim-wire-select .field{flex:1 1 150px}
+.sim-controls .field select,.sim-toolbar .field select,.sim-console .field select{max-width:100%;min-width:0}
+.sim-wires{list-style:none;margin:0;padding:0;word-break:break-word}
+.sim-wires li{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.sim-serial{width:100%;font-family:ui-monospace,monospace;min-height:100px;resize:vertical}
+.sim-console .field{min-width:0}
+@media(max-width:610px){.sim-controls{grid-template-columns:1fr}}
