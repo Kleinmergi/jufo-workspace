@@ -710,8 +710,18 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 @media(max-width:810px){.ide-layout{grid-template-columns:minmax(0,1fr)}.ide-layout .ide-tree{max-height:200px;overflow:auto}}
 
 /* The SVG depicts electrical contact geometry. Keep targets finger-sized on small screens. */
-.circuit-canvas{overflow:auto;border:1px solid var(--frame);border-radius:12px;background:radial-gradient(circle at 1px 1px,#6f847237 1px,transparent 1px) var(--surface);background-size:15px 15px}
-.circuit-canvas svg{display:block;width:100%;min-width:680px}
+.circuit-canvas{overflow:hidden;border:1px solid var(--frame);border-radius:12px;background:radial-gradient(circle at 1px 1px,#6f847237 1px,transparent 1px) var(--surface);background-size:15px 15px}
+.sim-viewport{display:block;width:100%;min-height:245px;touch-action:none;user-select:none;cursor:grab}
+.sim-viewport.hand-mode :is(.sim-pin,.sim-part),.sim-viewport.hand-mode{cursor:grab}
+.sim-viewport.panning,.sim-viewport.panning *{cursor:grabbing}
+.sim-viewport:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+.sim-viewport-tools{display:flex;align-items:center;gap:4px;padding:7px 9px;border-bottom:1px solid var(--frame);background:var(--surface)}
+.sim-viewport-tools .icon-btn[aria-pressed="true"]{background:#19a89135;color:var(--green)}
+.sim-viewport-tools output{min-width:55px;text-align:center;font-variant-numeric:tabular-nums}
+.sim-viewport-help{margin:0;padding:6px 9px;border-top:1px solid var(--frame);background:var(--surface)}
+.sim-wire.is-muted{opacity:.28}
+.sim-wire.is-highlighted{stroke-width:4.5;opacity:1}
+.sim-wire.sim-wire-preview{stroke:#fbbf24;stroke-dasharray:5 5}
 .sim-pcb{fill:#0c6460;stroke:#418e86;stroke-width:2}
 .sim-silkscreen{fill:#f0fdfa;font:600 10px monospace}
 .sim-breadboard{fill:#e1dfd5;stroke:#b7b4a3;stroke-width:2}
