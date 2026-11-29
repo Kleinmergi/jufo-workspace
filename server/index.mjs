@@ -18,6 +18,7 @@ import { captureWorkspace } from './checkpoint-content.mjs'
 import { validCodePath } from './code-path.mjs'
 import { sensorTemplate } from './sensor-templates.mjs'
 import { cleanCircuit } from './circuit-schema.mjs'
+import { cleanSensorPreset,standardParts,studentCircuitAllowed } from './sensor-catalog.mjs'
 import { gitUpload } from './project-git.mjs'
 import { recovery, sendRecoveryMail } from './recovery-mail.mjs'
 
@@ -26,9 +27,9 @@ const derive = promisify(scrypt)
 const secure = process.env.SECURE_COOKIES !== '0'
 const unoCompiler=process.env.JUFO_UNO_COMPILER_URL
 const sessionLifetime = 7 * 86400_000
-const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','code','folder','file','onenote','report','comment','message'])
+const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','sensorPreset','code','folder','file','onenote','report','comment','message'])
 const templateTypes = new Set(['phase','task','milestone','report'])
-const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Messgerät',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
+const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
 const bad=(status,message)=>{throw Object.assign(new Error(message),{status})}
 const string=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
 const hash=value=>createHash('sha256').update(value).digest('hex')
@@ -283,7 +284,7 @@ function copyRecords(records, add, {structureOnly=true}={}) {
   for(const item of records) {
     const data=structuredClone(item.data)
     for(const key of ['links','dependencies','assignees']) if(Array.isArray(data[key])) data[key]=data[key].filter(id=>ids.has(id)).map(id=>ids.get(id))
-    for(const key of ['phase','milestone','folder','target']) if(key in data) data[key]=ids.get(data[key])||''
+    for(const key of ['phase','milestone','folder','target','program']) if(key in data) data[key]=ids.get(data[key])||''
     for(const block of data.blocks||[]) if(block.file)block.file=ids.get(block.file)||''
     if(item.type==='task'&&structureOnly) Object.assign(data,{status:'open',progress:0,checklist:(data.checklist||[]).map(x=>({...x,done:false}))})
     if(item.type==='milestone'&&structureOnly) data.done=false
@@ -522,7 +523,14 @@ function sanitize(type,d,pid){
     if(typeof d.content!=='string'||d.content.length>240000||d.content.includes('\0'))bad(400,'Code-Dateien dürfen bis zu 240.000 Zeichen enthalten.')
     clean.content=d.content
   }
+  if(type==='sensorPreset'){
+    try{clean.part=cleanSensorPreset({...d.part,name:title})}catch(error){bad(400,error.message)}
+  }
   if(type==='sensor'){
+    if(Object.hasOwn(d,'program')){
+      clean.program=ref(d.program,'code')
+      if(clean.program&&!/\.ino$/i.test(unpack(get('SELECT data FROM records WHERE id=?',clean.program)).data.title))bad(400,'Wähle eine Arduino-Sketchdatei (.ino).')
+    }
     if(d.simulation){
       try{clean.simulation=cleanCircuit(d.simulation)}catch(error){bad(400,error.message)}
     }
@@ -595,6 +603,64 @@ app.post('/api/projects/:pid/simulation/compile',projectRoute,async(req,res)=>{
   if(typeof result?.hex!=='string'||result.hex.length>200000)bad(502,'Der Compiler hat keine gültige HEX-Datei geliefert.')
   res.json({hex:result.hex})
 })
+const globalSensorKey='sensor-preset:'
+function globalSensorPresets(){
+  return all('SELECT key,value FROM settings WHERE key GLOB ? ORDER BY key',globalSensorKey+'*')
+    .map(row=>({id:row.key.slice(globalSensorKey.length),part:JSON.parse(row.value)}))
+}
+function projectSensorPresets(pid){
+  return all("SELECT id,data,version FROM records WHERE project_id=? AND type='sensorPreset' ORDER BY created,id",pid)
+    .map(row=>{const record=unpack(row);return {id:record.id,version:record.version,part:record.data.part}})
+}
+function projectSensorCatalog(pid){
+  return [...standardParts,...globalSensorPresets(),...projectSensorPresets(pid)]
+}
+function checkStudentCircuit(user,project,data,previous){
+  if(user.role==='student'&&!studentCircuitAllowed(data.simulation,previous?.simulation,projectSensorCatalog(project.id))){
+    bad(403,'Verwende Sensoren aus der Bibliothek. Eigene Vorlagen können betreuende Lehrkräfte anlegen.')
+  }
+}
+app.get('/api/projects/:pid/sensor-catalog',projectRoute,(req,res)=>{
+  res.json({shared:globalSensorPresets(),project:projectSensorPresets(req.project.id)})
+})
+app.get('/api/admin/sensor-catalog',admin,(req,res)=>res.json(globalSensorPresets()))
+app.post('/api/admin/sensor-catalog',admin,(req,res)=>{
+  let part
+  try{part=cleanSensorPreset(req.body)}catch(error){bad(400,error.message)}
+  if(globalSensorPresets().length>=100)bad(409,'Die gemeinsame Bibliothek fasst bis zu 100 Sensorvorlagen.')
+  const id=randomUUID()
+  run('INSERT INTO settings(key,value) VALUES(?,?)',globalSensorKey+id,JSON.stringify(part))
+  res.status(201).json({id,part})
+})
+app.put('/api/admin/sensor-catalog/:id',admin,(req,res)=>{
+  let part
+  try{part=cleanSensorPreset(req.body?.part)}catch(error){bad(400,error.message)}
+  const result=run('UPDATE settings SET value=? WHERE key=? AND value=?',JSON.stringify(part),globalSensorKey+req.params.id,JSON.stringify(req.body?.previous??null))
+  if(!result.changes)bad(409,'Die Vorlage wurde inzwischen geändert oder entfernt.')
+  res.json({})
+})
+app.delete('/api/admin/sensor-catalog/:id',admin,(req,res)=>{
+  const result=run('DELETE FROM settings WHERE key=? AND value=?',globalSensorKey+req.params.id,JSON.stringify(req.body?.previous??null))
+  if(!result.changes)bad(409,'Die Vorlage wurde inzwischen geändert oder entfernt.')
+  res.json({})
+})
+
+app.post('/api/projects/:pid/simulation/sketch',projectRoute,(req,res)=>{
+  const {project,user,body}=req
+  writable(project)
+  const circuit=unpack(get("SELECT * FROM records WHERE id=? AND project_id=? AND type='sensor'",string(body?.circuit,64),project.id))
+  if(!circuit)bad(404,'Schaltung nicht gefunden.')
+  const file=transaction(()=>{
+    const name='sketch-'+randomUUID().slice(0,12)
+    const data={title:`schaltungen/${name}/${name}.ino`,content:'void setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n}\n'}
+    checkCodePath(project.id,data.title)
+    const sketch=insertRecord(project.id,'code',data,user.id)
+    writeRecord(circuit,project,user,body.version,{...circuit.data,simulation:body.simulation,program:sketch.id})
+    note(project.id,user.id,'erstellt',labels.code+' · '+data.title,sketch.id)
+    return sketch
+  })
+  res.status(201).json(file)
+})
 app.post('/api/projects/:pid/sensors/from-template',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)
@@ -603,11 +669,13 @@ app.post('/api/projects/:pid/sensors/from-template',projectRoute,(req,res)=>{
   if(!template)bad(400,'Diese Sensorvorlage ist nicht verfügbar.')
   const equipment=transaction(()=>{
     const data=sanitize('sensor',body.data,project.id)
+    checkStudentCircuit(user,project,data)
     const name=`${board}-${sensor}-${randomUUID().slice(0,8)}`
     const codeData=sanitize('code',{title:`sensoren/${name}/${name}.ino`,content:template.sketch},project.id)
     checkCodePath(project.id,codeData.title)
     const code=insertRecord(project.id,'code',codeData,user.id)
     note(project.id,user.id,'erstellt',labels.code+' · '+codeData.title,code.id)
+    data.program=code.id
     data.links=[...new Set([code.id,...(data.links||[])])].slice(0,80)
     const device=insertRecord(project.id,'sensor',data,user.id)
     note(project.id,user.id,'erstellt',labels.sensor+' · '+data.title,device.id)
@@ -619,8 +687,11 @@ app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
   const {project,user,body}=req
   writable(project)
   if(!types.has(body.type)||body.type==='file') bad(400,'Unbekannter Inhaltstyp.')
+  if(body.type==='sensorPreset'&&user.role==='student')bad(403,'Nur betreuende Lehrkräfte können Sensorvorlagen anlegen.')
   const result=transaction(()=>{
+    if(body.type==='sensorPreset'&&projectSensorPresets(project.id).length>=100)bad(409,'Das Projekt kann bis zu 100 Sensorvorlagen enthalten.')
     const data=sanitize(body.type,body.data,project.id)
+    if(body.type==='sensor')checkStudentCircuit(user,project,data)
     if(body.type==='code')checkCodePath(project.id,data.title)
     const record=insertRecord(project.id,body.type,data,user.id)
     note(project.id,user.id,'erstellt',labels[record.type]+' · '+data.title,record.id)
@@ -637,24 +708,24 @@ app.put('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
   writable(project)
   if(['message','comment'].includes(record.type)&&record.author!==user.id&&user.role==='student') bad(403,'Du kannst nur deine eigenen Beiträge bearbeiten.')
-  writeRecord(record,project,user,body.version,body.data)
+  transaction(()=>writeRecord(record,project,user,body.version,body.data))
   res.json({})
 })
 function writeRecord(record,project,user,version,input){
-  transaction(()=>{
-    if(Number(version)!==record.version)bad(409,'Jemand hat den Eintrag inzwischen bearbeitet. Schließe den Editor und öffne ihn erneut.')
-    const data=sanitize(record.type,input,project.id)
-    orderedReferences(project.id,record.id,data,record.type)
-    if(record.type==='code')checkCodePath(project.id,data.title,record.id)
-    if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
-    if(['journal','report','dataset','experiment','sensor','code'].includes(record.type)){
-      const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
-      run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
-    }
-    const result=run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(data),now(),record.id,record.version)
-    if(!result.changes)bad(409,'Der Eintrag wurde zwischenzeitlich geändert.')
-    note(project.id,user.id,'bearbeitet',labels[record.type]+' · '+data.title,record.id)
-  })
+  if(Number(version)!==record.version)bad(409,'Jemand hat den Eintrag inzwischen bearbeitet. Schließe den Editor und öffne ihn erneut.')
+  if(record.type==='sensorPreset'&&user.role==='student')bad(403,'Nur betreuende Lehrkräfte können Sensorvorlagen bearbeiten.')
+  const data=sanitize(record.type,input,project.id)
+  if(record.type==='sensor')checkStudentCircuit(user,project,data,record.data)
+  orderedReferences(project.id,record.id,data,record.type)
+  if(record.type==='code')checkCodePath(project.id,data.title,record.id)
+  if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
+  if(['journal','report','dataset','experiment','sensor','code'].includes(record.type)){
+    const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
+    run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
+  }
+  const result=run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(data),now(),record.id,record.version)
+  if(!result.changes)bad(409,'Der Eintrag wurde zwischenzeitlich geändert.')
+  note(project.id,user.id,'bearbeitet',labels[record.type]+' · '+data.title,record.id)
 }
 app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
@@ -663,13 +734,15 @@ app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRou
   const revision=unpack(get('SELECT data FROM revisions WHERE record_id=? AND version=?',record.id,Number(body.revision)))
   if(!revision)bad(404,'Version nicht gefunden.')
   const data={...revision.data,links:revision.data.links?.filter(id=>get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,id))||[]}
-  writeRecord(record,project,user,body.version,data)
+  if(data.program&&!get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,data.program))data.program=''
+  transaction(()=>writeRecord(record,project,user,body.version,data))
   res.json({})
 })
 app.delete('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>{
   const {record,project,user}=req
   writable(project)
   if(['message','comment'].includes(record.type)&&record.author!==user.id&&user.role==='student') bad(403,'Du kannst nur deine eigenen Beiträge löschen.')
+  if(record.type==='sensorPreset'&&user.role==='student')bad(403,'Nur betreuende Lehrkräfte können Sensorvorlagen löschen.')
   transaction(()=>{
     if(Number(req.body?.version)!==record.version) bad(409,'Eintrag wurde zwischenzeitlich geändert.')
     const siblings=all('SELECT id,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
@@ -679,7 +752,7 @@ app.delete('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>
       if(data.target===record.id){run('DELETE FROM records WHERE id=?',item.id);continue}
       let changed=false
       for(const key of ['links','dependencies']) if(data[key]?.includes(record.id)) {data[key]=data[key].filter(id=>id!==record.id);changed=true}
-      for(const key of ['milestone','phase']) if(data[key]===record.id){data[key]='';changed=true}
+      for(const key of ['milestone','phase','program']) if(data[key]===record.id){data[key]='';changed=true}
       for(const block of data.blocks||[]) if(block.file===record.id){block.file='';changed=true}
       if(changed) run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=?',JSON.stringify(data),now(),item.id)
     }

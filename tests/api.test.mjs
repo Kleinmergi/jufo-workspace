@@ -133,12 +133,42 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.notEqual(duplicate.data.links[0],sketchId)
     await student(p+'/simulation/compile',{method:'POST',status:404,body:{file:task.id}})
     await outsider(p+'/simulation/compile',{method:'POST',status:404,body:{file:sketch.id}})
-    const simulation={board:'uno',parts:[{id:'sensor1',type:'sensor',protocol:'i2c',name:'Eigenes Luxmeter',address:64,register:12,value:240}],wires:[['board:A4','sensor1:SDA']]}
-    await student(p+'/records/'+equipment.id,{method:'PUT',status:400,body:{version:equipment.version,data:{...equipment.data,simulation:{...simulation,wires:[['board:A4','sensor1:MOSI']]}}}})
-    await student(p+'/records/'+equipment.id,{method:'PUT',body:{version:equipment.version,data:{...equipment.data,simulation}}})
+    const definition={name:'Eigenes Luxmeter',protocol:'i2c',address:64,register:12,value:240}
+    const simulation={board:'uno',parts:[{...definition,id:'sensor1',type:'sensor'}],wires:[['board:A4','sensor1:SDA']]}
+    const updateCircuit=(status,model,version=equipment.version)=>student(p+'/records/'+equipment.id,{
+      method:'PUT',status,body:{version,data:{...equipment.data,simulation:model}}})
+    await updateCircuit(400,{...simulation,wires:[['board:A4','sensor1:MOSI']]})
+    await updateCircuit(403,simulation)
+    const addPreset={type:'sensorPreset',data:{title:definition.name,part:definition}}
+    await student(p+'/records',{method:'POST',status:403,body:addPreset})
+    const preset=await teacher(p+'/records',{method:'POST',status:201,body:addPreset})
+    await student(p+'/records/'+preset.id,{method:'PUT',status:403,body:{version:preset.version,data:addPreset.data}})
+    await student(p+'/records/'+preset.id,{method:'DELETE',status:403,body:{version:preset.version}})
+    const shared=await admin('/admin/sensor-catalog',{method:'POST',status:201,body:{...definition,name:'Gemeinsame Sonde'}})
+    await teacher('/admin/sensor-catalog',{status:403})
+    const catalog=await student(p+'/sensor-catalog')
+    assert.equal(catalog.project[0].id,preset.id)
+    assert.equal(catalog.shared[0].id,shared.id)
+    const changedShared={...shared.part,name:'Gemeinsamer Sensor'}
+    await admin('/admin/sensor-catalog/'+shared.id,{method:'PUT',body:{part:changedShared,previous:shared.part}})
+    await admin('/admin/sensor-catalog/'+shared.id,{method:'DELETE',status:409,body:{previous:shared.part}})
+    await admin('/admin/sensor-catalog/'+shared.id,{method:'DELETE',body:{previous:changedShared}})
+    await outsider(p+'/sensor-catalog',{status:404})
+    await updateCircuit(200,simulation)
     const saved=(await teacher(p)).records.find(item=>item.id===equipment.id).data.simulation
     assert.deepEqual(saved.wires,simulation.wires)
     assert.equal(saved.parts[0].register,12)
+    const sketchEndpoint=p+'/simulation/sketch'
+    const beforeSketch=(await student(p)).records.length
+    await student(sketchEndpoint,{method:'POST',status:409,body:{circuit:equipment.id,version:equipment.version,simulation}})
+    assert.equal((await student(p)).records.length,beforeSketch)
+    const circuitSketch=await student(sketchEndpoint,{method:'POST',status:201,body:{circuit:equipment.id,version:equipment.version+1,simulation}})
+    assert.match(circuitSketch.data.title,/\.ino$/)
+    assert.equal((await student(p)).records.find(item=>item.id===equipment.id).data.program,circuitSketch.id)
+    await teacher(p+'/records/'+preset.id,{method:'DELETE',body:{version:preset.version}})
+    const savedEquipment=(await teacher(p)).records.find(item=>item.id===equipment.id)
+    await student(p+'/records/'+equipment.id,{method:'PUT',body:{version:savedEquipment.version,
+      data:{...savedEquipment.data,simulation:{...saved,parts:[{...saved.parts[0],value:321}]}}}})
     if(process.env.JUFO_UNO_COMPILER_URL){
       const uno=await record('code',{title:'sim/Start.ino',content:'void setup(){ Serial.begin(115200); Serial.println(42); } void loop(){}'})
       const result=await student(p+'/simulation/compile',{method:'POST',body:{file:uno.id}})

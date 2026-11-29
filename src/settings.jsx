@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react'
 import { Archive, Copy, Download, Plus, Save, Trash2 } from 'lucide-react'
+import { SensorCatalog } from './sensor-catalog'
 import { normalizePresentation, profileLabels } from '../server/presentation.mjs'
 import { api, Empty, Field, fileSize, Heading, IconButton, Modal, NewButton, Panel, roleNames, Spinner, useAsync } from './shared'
 
@@ -97,12 +98,13 @@ export function Account({user,close,logout,removed}){
   </Modal>
 }
 export function Admin({user,notify}){
-  const [d,set]=useState(),[edit,setEdit]=useState(null),[limit,setLimit]=useState(20)
+  const [d,set]=useState(),[edit,setEdit]=useState(null),[limit,setLimit]=useState(20),[catalog,setCatalog]=useState(false)
   const a=useAsync()
   async function load(){const r=await api('/admin');set(r);setLimit(r.uploadMB)}
   useEffect(()=>{a.run(load)},[])
   const mutate=fn=>a.run(async()=>{await fn();await load()})
-  return <><Heading title="Administration" subtitle="Konten, Systemeinstellungen und Sicherungen." actions={<NewButton onClick={()=>setEdit({username:'',name:'',role:'teacher',enabled:true,password:''})}>Konto</NewButton>}/>
+  return <><Heading title="Administration" subtitle="Konten, Systemeinstellungen und Sicherungen." actions={<><button className="btn" onClick={()=>setCatalog(true)}>Sensorbibliothek</button><NewButton onClick={()=>setEdit({username:'',name:'',role:'teacher',enabled:true,password:''})}>Konto</NewButton></>}/>
+  {catalog&&<SensorCatalog close={()=>setCatalog(false)}/>}
   {a.error&&<p className="error">{a.error}</p>}
   {d?<div className="dash-grid"><Panel title="Benutzerkonten">{d.users.map(u=><div className="team-member" key={u.id}><div><b>{u.name}</b><small>{u.username} · {roleNames[u.role]} · {u.enabled?'aktiv':'gesperrt'}</small></div><button className="btn" onClick={()=>setEdit({...u,enabled:!!u.enabled,password:''})}>Bearbeiten</button></div>)}</Panel>
   <div className="stack"><Panel title="Systemstatus"><p>{fileSize(d.bytes)} Datenbankgröße · {d.uptime} s Laufzeit</p><form className="form" onSubmit={e=>{e.preventDefault();mutate(()=>api('/admin/settings',{method:'PUT',body:{uploadMB:limit}}))}}><Field label="Uploadlimit pro Datei (MB)" type="number" min={1} max={80} value={limit} onChange={setLimit}/><button className="btn" disabled={a.busy}>Übernehmen</button></form></Panel>

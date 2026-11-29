@@ -16,7 +16,7 @@ export function ModuleIcon({module,size=22}){
   const Icon=modules.find(([id])=>id===module)?.[2]
   return Icon?<span className="module-icon" data-module={module} aria-hidden="true"><Icon size={size}/></span>:null
 }
-export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Messgerät',code:'Code-Datei',project:'Projekt',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
+export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',code:'Code-Datei',project:'Projekt',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
 export const roleNames={admin:'Administration',teacher:'Lehrkraft',student:'Schülerkonto'}
 export async function api(path,options={}){
   const {method='GET',body,signal}=options

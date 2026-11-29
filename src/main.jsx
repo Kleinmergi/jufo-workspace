@@ -11,6 +11,7 @@ import { CalendarView, Gantt, Tasks } from './planning'
 import { Account, Admin, Auth, Join, ProjectForm, ProjectMenu } from './settings'
 import './style.css'
 
+const SensorWorkspace=lazy(()=>import('./sensor-workspace').then(m=>({default:m.SensorWorkspace})))
 const Collection=lazy(()=>import('./collections').then(m=>({default:m.Collection})))
 const Research=lazy(()=>import('./research').then(m=>({default:m.Research})))
 const Files=lazy(()=>import('./collections').then(m=>({default:m.Files})))
@@ -54,7 +55,7 @@ function App(){
   const configured=data?projectPresentation(data.project):normalizePresentation()
   const presentation=learner?configured:{...normalizePresentation(),layout:configured.layout}
   const can=module=>presentation.modules.includes(module)&&(!lite||liteModules.includes(module))
-  const allowedRecord=type=>!recordModule[type]||can(recordModule[type])
+  const allowedRecord=type=>type!=='sensorPreset'&&(!recordModule[type]||can(recordModule[type]))
   const tab=pid?(data&&!can(requestedTab)?'overview':requestedTab):lite?'portfolio':requestedTab
   const close=()=>setModal(null)
   function switchMode(next){
@@ -127,7 +128,7 @@ function App(){
     if(!data||!openId)return
     const target=data.records.find(r=>r.id===openId)
     setOpenId(null)
-    if(target&&allowedRecord(target.type))setModal({type:target.type,record:target})
+    if(target&&allowedRecord(target.type))edit(target.type,target)
   },[data,openId])
   function login(u){
     setBootError('');setError('');setResetDone(false)
@@ -137,8 +138,15 @@ function App(){
   function removed(){setPreviewProject(null);setUser(null);setView(null);setPortfolio(null);close();history.replaceState(null,'','/');setRoute(readRoute())}
   async function logout(){await api('/logout',{method:'POST',body:{}});removed()}
   const [codeFile,setCodeFile]=useState('')
+  const [circuitId,setCircuitId]=useState('')
   const edit=(type,record=null,defaults={})=>{
     if(!allowedRecord(type))return
+    if(type==='sensor'&&record){
+      close()
+      setCircuitId(record.id)
+      navigate(pid,'sensor')
+      return
+    }
     if(type==='code'&&record){
       close()
       setCodeFile(record.id)
@@ -227,7 +235,8 @@ function App(){
     else if(tab==='ide')content=<IDE key={pid+':'+codeFile} {...shared} initialFile={codeFile} save={save} remove={remove}/>
     else if(tab==='versions')content=<ProjectVersions key={pid} {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>
-    else content=<Collection key={tab} type={tab} {...shared} save={save}/>
+    else if(tab==='sensor')content=<SensorWorkspace key={pid} {...shared} save={save} remove={remove} openNotes={record=>setModal({type:'sensor',record})} selected={circuitId} onSelect={setCircuitId}/>
+    else content=<Collection key={tab} type={tab} {...shared}/>
   }else if(admin&&tab==='admin')content=<Admin user={user} notify={notify}/>
   else if(!portfolio)content=<Spinner/>
   else if(teacher&&tab==='portfolio-calendar')content=<CalendarView records={portfolio.summary} projects={portfolio.projects} edit={openPortfolioItem} readOnly/>

@@ -87,7 +87,7 @@ function FileTree({node,select,selected,drafts}){
   </ul>
 }
 
-export function IDE({view,user,create,save,remove,refresh,notify,initialFile}){
+export function IDE({view,user,create,save,remove,refresh,notify,initialFile,edit,allowedRecord}){
   const {project,records}=view
   const [selected,setSelected]=useState(initialFile||'')
   const [tabs,setTabs]=useState(initialFile?[initialFile]:[])
@@ -99,6 +99,8 @@ export function IDE({view,user,create,save,remove,refresh,notify,initialFile}){
   const readOnly=project.data.archived
   const files=records.filter(record=>record.type==='code').sort((a,b)=>a.data.title.localeCompare(b.data.title))
   const active=files.find(file=>file.id===selected)
+  const circuits=allowedRecord('sensor')&&active?records.filter(record=>record.type==='sensor'&&
+    (record.data.program??record.data.links?.find(id=>records.some(item=>item.id===id&&item.type==='code'&&/\.ino$/i.test(item.data.title))))===active.id):[]
   const draft=drafts[selected]
   const value=draft?.content??active?.data.content??''
   const outdated=!!draft&&active?.version!==draft.version
@@ -139,6 +141,11 @@ export function IDE({view,user,create,save,remove,refresh,notify,initialFile}){
           </button>
         })}</div>}
         {active?<>
+          {circuits.length>0&&<div className="actions">
+            {circuits.map(record=><button type="button" className="btn" key={record.id} onClick={()=>{
+              if(!Object.keys(drafts).length||window.confirm('Code-IDE mit ungespeicherten Änderungen verlassen?'))edit('sensor',record)
+            }}>Zur Schaltung · {record.data.title}</button>)}
+          </div>}
           <div className="toolbar">
             <span className="badge">{modeFor(active.data.title)[0]}</span>
             <div className="actions">

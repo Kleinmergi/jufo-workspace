@@ -1,21 +1,19 @@
 import React,{useEffect,useRef,useState} from 'react'
-import { Cable,Cpu,Download,Play,Plus,Save,Square,Trash2 } from 'lucide-react'
-import { api,download,Field,IconButton,Modal,useAsync } from './shared'
-import { blankCircuit,circuitVoltage,cleanCircuit,endpointIds,interfaces,lightCircuit,parts } from '../server/circuit-schema.mjs'
+import { Cable,CodeXml,Cpu,Download,Play,Plus,Save,Square,Trash2 } from 'lucide-react'
+import { api,download,Field,IconButton,useAsync } from './shared'
+import { blankCircuit,circuitVoltage,cleanCircuit,endpointIds,interfaces,parts } from '../server/circuit-schema.mjs'
 import { CircuitBoard,boardNames,endpointLabel } from './circuit-board'
-import { SensorSpriteEditor } from './sensor-sprite-editor'
+import { standardParts } from '../server/sensor-catalog.mjs'
+import { CatalogPartList } from './sensor-catalog'
 import defaultHex from './unolicht.hex?raw'
 
-const partOptions=Object.entries(parts).map(([id,part])=>[id,part.name])
-const protocolOptions=Object.entries(interfaces).map(([id,protocol])=>[id,protocol.name])
 const serialMax=16000
-export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
+export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,catalog,onDirty}){
   const archived=view.project.data.archived
   const [circuit,setCircuit]=useState(()=>record.data.simulation||blankCircuit('uno'))
   const [version,setVersion]=useState(record.version)
   const [selected,setSelected]=useState('')
-  const [partType,setPartType]=useState('ldr')
-  const [modelId,setModelId]=useState('')
+  const [search,setSearch]=useState('')
   const [first,setFirst]=useState('')
   const [target,setTarget]=useState('')
   const [serial,setSerial]=useState('')
@@ -25,18 +23,31 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
   const [uploaded,setUploaded]=useState(null)
   const worker=useRef(null)
   const serialView=useRef(null)
+  const codePanel=useRef(null)
   const action=useAsync()
   const sketchFiles=view.records.filter(item=>item.type==='code'&&/\.ino$/i.test(item.data.title))
-  const linked=sketchFiles.find(item=>record.data.links?.includes(item.id))
-  const [firmware,setFirmware]=useState(()=>linked&&(view.simulatorCompiler&&allowedRecord('code'))?linked.id:'demo')
+  const recordProgram=record.data.program??sketchFiles.find(item=>record.data.links?.includes(item.id))?.id??''
+  const [program,setProgram]=useState(recordProgram)
+  const linked=sketchFiles.find(item=>item.id===program)
+  const canCode=allowedRecord('code')
+  const canCompile=view.simulatorCompiler&&canCode
+  const [firmware,setFirmware]=useState(()=>canCompile&&program?'linked':'demo')
   const edited=circuit.parts.find(part=>part.id===selected)
   const locked=archived||active||action.busy
-  const canCompile=view.simulatorCompiler&&allowedRecord('code')
   const wireSet=new Set(circuit.wires.flat())
-  const models=view.records.filter(item=>item.type==='sensor'&&item.id!==record.id).flatMap(item=>
-    (item.data.simulation?.parts||[]).filter(part=>part.type==='sensor').map(part=>({id:item.id+'/'+part.id,label:part.name+' · '+item.data.title,part})))
-  const model=models.find(item=>item.id===modelId)
+  const items=[...standardParts,...catalog].filter(item=>(item.name||item.part.name).toLowerCase().includes(search.trim().toLowerCase()))
 
+  useEffect(()=>{
+    if(dirty||active||action.busy||record.version<=version)return
+    setCircuit(record.data.simulation||blankCircuit('uno'))
+    setProgram(recordProgram)
+    setFirmware(canCompile&&recordProgram?'linked':'demo')
+    setVersion(record.version)
+    setSelected('')
+    setFirst('')
+    setTarget('')
+    setState(null)
+  },[record,recordProgram,version,dirty,active,action.busy,canCompile])
   useEffect(()=>()=>worker.current?.terminate(),[])
   useEffect(()=>{if(serialView.current)serialView.current.scrollTop=serialView.current.scrollHeight},[serial])
   function stop(){
@@ -47,16 +58,7 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
   function update(next){
     setCircuit(next)
     setDirty(true)
-  }
-  function clear(next){
-    stop()
-    update(next)
-    setFirst('')
-    setTarget('')
-    setSelected('')
-    setState(null)
-    setSerial('')
-    setFirmware('demo')
+    onDirty(true)
   }
   function wire(id){
     if(id===first){setFirst('');return}
@@ -68,33 +70,19 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
   }
   function addPart(template){
     const id=Array.from(crypto.getRandomValues(new Uint8Array(12)),byte=>byte.toString(16).padStart(2,'0')).join('')
-    const position=circuit.parts.length%10
-    const defaults=partType==='sensor'?{protocol:'analog',name:'Eigener Sensor',unit:'',address:64,register:0}:{}
-    update({...circuit,parts:[...circuit.parts,{type:partType,value:parts[partType].value,...defaults,...template,id,
-      x:position%2===0?557:650,y:65+Math.floor(position/2)*66
-    }]})
+    const positions=Array.from({length:10},(_,i)=>[i%2===0?552:654,55+Math.floor(i/2)*76])
+    const [x,y]=positions.find(([x,y])=>circuit.parts.every(part=>Math.abs(part.x-x)>75||Math.abs(part.y-y)>70))
+      ??positions[circuit.parts.length%positions.length]
+    update({...circuit,parts:[...circuit.parts,{...template,id,x,y}]})
     setSelected(id)
   }
   function modifyPart(id,changes){
     const next={...circuit,parts:circuit.parts.map(part=>part.id===id?{...part,...changes}:part)}
-    if(changes.protocol){
-      const part=next.parts.find(item=>item.id===id)
-      const pins=interfaces[changes.protocol].pins
-      if(part.pinPositions)part.pinPositions=Object.fromEntries(Object.entries(part.pinPositions).filter(([pin])=>pins.includes(pin)))
-      const endpoints=new Set(endpointIds(next))
-      next.wires=next.wires.filter(pair=>pair.every(endpoint=>endpoints.has(endpoint)))
-      if(first.startsWith(id+':'))setFirst('')
-      setTarget('')
-    }
     if(active&&Object.hasOwn(changes,'value')){
       worker.current?.postMessage({type:'adjust',id,value:changes.value})
     }
     if(archived){setCircuit(next);return}
     update(next)
-  }
-  function changeSprite(id,change){
-    setCircuit(previous=>({...previous,parts:previous.parts.map(part=>part.id===id?{...part,...change(part)}:part)}))
-    setDirty(true)
   }
   function removePart(){
     update({...circuit,parts:circuit.parts.filter(part=>part.id!==selected),
@@ -107,7 +95,7 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
     action.run(async()=>{
       const model=cleanCircuit(circuit)
       const hex=firmware==='demo'?defaultHex:firmware==='upload'?uploaded?.hex:
-        (await api('/projects/'+view.project.id+'/simulation/compile',{method:'POST',body:{file:firmware}})).hex
+        (await api('/projects/'+view.project.id+'/simulation/compile',{method:'POST',body:{file:linked?.id}})).hex
       if(!hex)throw Error('Wähle zuerst eine HEX-Datei.')
       setSerial('')
       setState(null)
@@ -125,33 +113,57 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
       setActive(true)
     })
   }
-  async function store(){
-    await save('sensor',{...record.data,simulation:cleanCircuit(circuit)},{...record,version})
+  async function store(nextProgram=linked?.id??''){
+    await save('sensor',{...record.data,program:nextProgram,simulation:cleanCircuit(circuit)},{...record,version})
     setVersion(version+1)
     setDirty(false)
+    onDirty(false)
     notify('Schaltung gespeichert.')
   }
   const endpointOptions=[['','Anschluss wählen'],...endpointIds(circuit).map(id=>[id,endpointLabel(circuit,id)])]
-  const openWorkshop=()=>{
-    if(dirty&&!window.confirm('Schaltung mit ungespeicherten Änderungen schließen?'))return
-    close()
+  async function createSketch(){
+    const file=await api('/projects/'+view.project.id+'/simulation/sketch',{method:'POST',body:{
+      circuit:record.id,version,simulation:cleanCircuit(circuit)
+    }})
+    setProgram(file.id)
+    setVersion(version+1)
+    setDirty(false)
+    onDirty(false)
+    if(canCompile)setFirmware('linked')
+    await refresh()
+    notify('Sketch angelegt und mit der Schaltung verknüpft.')
   }
-  return <Modal title={'Schaltung · '+record.data.title} module="sensor" wide close={openWorkshop}>
-    <div className="form circuit-lab">
+  return <div className="form circuit-lab">
       <div className="toolbar sim-toolbar">
         <Field label="Board" value={circuit.board} options={Object.entries(boardNames)} disabled={locked} onChange={board=>{
-          if((circuit.parts.length||circuit.wires.length)&&!window.confirm('Für das andere Board eine leere Schaltung öffnen?'))return
-          clear(blankCircuit(board))
+          if((circuit.parts.length||circuit.wires.length)&&!window.confirm('Für das andere Board eine leere Verdrahtung öffnen?'))return
+          update(blankCircuit(board))
+          setFirst('')
+          setTarget('')
+          setSelected('')
+          setState(null)
+          setSerial('')
         }}/>
-        <div className="actions">
-          {!archived&&<button className="btn" disabled={locked} onClick={()=>{
-            if(!(circuit.parts.length||circuit.wires.length)||window.confirm('Aktuelle Schaltung durch die Lichtvorlage ersetzen?'))clear(lightCircuit())
-          }}>Uno-Lichtvorlage</button>}
-          <button className="btn primary" disabled={archived||active||action.busy||!dirty} onClick={()=>action.run(store)}><Save size={16}/> Schaltung speichern</button>
-        </div>
+        <span className="muted small">{circuit.parts.length} Bauteile · {circuit.wires.length} Leitungen</span>
+        <button type="button" className="btn" onClick={()=>{
+          codePanel.current?.scrollIntoView({block:'nearest'})
+          codePanel.current?.focus({preventScroll:true})
+        }}><CodeXml size={16}/> Zum Code</button>
+        <button className="btn primary" disabled={locked||!dirty} onClick={()=>action.run(()=>store())}><Save size={16}/> Schaltung speichern</button>
       </div>
-      <CircuitBoard circuit={circuit} selected={selected} first={first} wired={wireSet} onPin={wire} onSelect={setSelected}
-        onMove={(id,x,y)=>modifyPart(id,{x,y})} leds={state?.leds??[]} locked={locked}/>
+      <div className="sim-workbench">
+        <div className="form sim-board-area">
+          <div className="row spread"><h2>Steckbrett</h2><span className="muted small">{first?'Zweiten Kontakt auswählen':'Zwei Kontakte antippen, um ein Kabel zu ziehen'}</span></div>
+          <CircuitBoard circuit={circuit} selected={selected} first={first} wired={wireSet} onPin={wire} onSelect={setSelected}
+            onMove={(id,x,y)=>modifyPart(id,{x,y})} leds={state?.leds??[]} locked={locked}/>
+        </div>
+        <section className="form sim-library panel">
+          <h3><Cpu size={17}/> Bauteile und Sensoren</h3>
+          <Field label="Bauteile suchen" type="search" value={search} onChange={setSearch} placeholder="Name eingeben …"/>
+          {items.length?<CatalogPartList items={items} action={item=><IconButton icon={Plus} label={(item.name||item.part.name)+' hinzufügen'}
+            disabled={locked||circuit.parts.length>=24} onClick={()=>addPart(item.part)}/>}/>:<p className="muted">Keine passenden Bauteile.</p>}
+        </section>
+      </div>
       <div className="sim-controls">
         <section className="form">
           <h3><Cable size={17}/> Verdrahtung</h3>
@@ -172,36 +184,15 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
           </details>}
         </section>
         <section className="form">
-          <h3><Cpu size={17}/> Bauteile</h3>
-          {!archived&&<div className="actions">
-            <Field label="Bauteiltyp" value={partType} options={partOptions} onChange={setPartType} disabled={locked}/>
-            <button className="btn" disabled={locked||circuit.parts.length>=24} onClick={()=>addPart()}><Plus size={16}/> Bauteil hinzufügen</button>
-          </div>}
-          {!archived&&models.length>0&&<div className="actions">
-            <Field label="Sensor aus anderem Projektaufbau" options={[[ '','Sensor auswählen'],...models.map(model=>[model.id,model.label])]}
-              value={modelId} onChange={setModelId} disabled={locked}/>
-            <button className="btn" disabled={locked||!model||circuit.parts.length>=24} onClick={()=>addPart(model.part)}>Sensor kopieren</button>
-          </div>}
+          <h3><Cpu size={17}/> Bauteil im Aufbau</h3>
           <Field label="Bauteil bearbeiten" value={selected} options={[[ '','Bauteil auswählen'],...circuit.parts.map((part,i)=>[part.id,(part.name||parts[part.type].name)+' · '+(i+1)])]} onChange={setSelected}/>
           {edited&&<>
             {edited.type==='sensor'&&<>
-              <Field label="Sensorname" value={edited.name} maxLength={65} disabled={locked} onChange={name=>modifyPart(selected,{name})}/>
-              <Field label="Schnittstelle" options={protocolOptions} value={edited.protocol} disabled={locked}
-                onChange={protocol=>modifyPart(selected,{protocol,value:protocol==='onewire'?22:0})}/>
-              <p className="muted small">{interfaces[edited.protocol][circuit.board]}. {interfaces[edited.protocol].simulated&&circuit.board==='uno'?'Verhaltensmodell verfügbar.':'Verdrahtungsvorlage.'}</p>
-              {edited.protocol==='onewire'&&<>
-                <p className="muted small">DS18B20-kompatibles Modell. Ein Sensor pro DQ-Leitung. Nutze VCC und GND sowie einen Pull-up von DQ nach VCC (z. B. 4,7 kΩ).</p>
-                <Field label="Temperatur (°C)" type="number" min={-55} max={125} step="0.0625" value={edited.value}
-                  onChange={value=>modifyPart(selected,{value:Math.max(-55,Math.min(125,Number(value)))})}/>
-              </>}
-              {['i2c','spi'].includes(edited.protocol)&&<>
-                {edited.protocol==='i2c'&&<Field label="I²C-Adresse (dezimal)" type="number" min={8} max={119} value={edited.address}
-                  disabled={locked} onChange={value=>modifyPart(selected,{address:Number(value)})}/>}
-                <Field label="Startregister (dezimal)" type="number" min={0} max={255} value={edited.register}
-                  disabled={locked} onChange={value=>modifyPart(selected,{register:Number(value)})}/>
-                <p className="muted small">{edited.protocol==='i2c'?'Registeradresse schreiben und zwei Bytes lesen.':'SPI-Modus 0: CS aktiv LOW, Registeradresse senden, dann zwei Bytes lesen.'} Das höhere Byte kommt zuerst.</p>
-              </>}
-              <Field label="Messgröße / Einheit (optional)" value={edited.unit} maxLength={24} disabled={locked} onChange={unit=>modifyPart(selected,{unit})}/>
+              <p className="muted small">{interfaces[edited.protocol].name} · {interfaces[edited.protocol][circuit.board]}</p>
+              {edited.protocol==='onewire'&&<Field label="Temperatur (°C)" type="number" min={-55} max={125} step="0.0625" value={edited.value}
+                onChange={value=>modifyPart(selected,{value:Math.max(-55,Math.min(125,Number(value)))})}/>}
+              {edited.protocol==='i2c'&&<span className="badge">Adresse 0x{edited.address.toString(16).toUpperCase()} · Register {edited.register}</span>}
+              {edited.protocol==='spi'&&<span className="badge">Modus 0 · Register {edited.register}</span>}
             </>}
             {edited.type==='ldr'&&<label className="field"><span>Lichtstärke (relativ) · {edited.value} %</span>
               <input aria-label="Lichtstärke" type="range" min="0" max="100" value={edited.value} onChange={event=>modifyPart(selected,{value:Number(event.target.value)})}/>
@@ -213,23 +204,32 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
             {edited.type==='sensor'&&['analog','i2c','spi'].includes(edited.protocol)&&<Field label={edited.protocol==='analog'?'Ausgangsspannung (V)':'Messwert (0–65535)'}
               value={edited.value} type="number" min={0} max={edited.protocol==='analog'?circuitVoltage(circuit.board):65535}
               step={edited.protocol==='analog'?'0.01':'1'} onChange={value=>modifyPart(selected,{value:Math.max(0,Math.min(edited.protocol==='analog'?circuitVoltage(circuit.board):65535,Number(value)))})}/>}
-            <SensorSpriteEditor key={edited.id} part={edited} locked={locked} change={change=>changeSprite(edited.id,change)}/>
             {!archived&&<button className="btn danger" disabled={locked} onClick={removePart}>Bauteil entfernen</button>}
           </>}
         </section>
       </div>
-      {circuit.board==='uno'?<section className="form sim-console">
-        <h3>Arduino Uno simulieren</h3>
+      <section className="form sim-console" ref={codePanel} tabIndex={-1} aria-label="Code und Simulation">
+        <h3>Code und Simulation</h3>
+        {canCode&&<div className="actions sim-program">
+          <Field label="Arduino-Sketch der Schaltung" value={linked?.id||''} disabled={locked}
+            options={[[ '','Sketch auswählen'],...sketchFiles.map(item=>[item.id,item.data.title])]}
+            onChange={id=>{setProgram(id);setDirty(true);onDirty(true);if(canCompile)setFirmware(id?'linked':'demo')}}/>
+          {!archived&&<button className="btn" disabled={locked} onClick={()=>action.run(createSketch)}>Neuen Sketch anlegen</button>}
+          {linked&&<button className="btn" disabled={active||action.busy} onClick={()=>action.run(async()=>{
+            if(dirty)await store()
+            edit('code',linked)
+          })}>Sketch in Code-IDE öffnen</button>}
+        </div>}
+        {linked&&canCode&&<details className="task-details"><summary>Sketch ansehen</summary><pre className="sim-code-preview">{linked.data.content}</pre></details>}
+        {circuit.board==='uno'?<>
         <div className="actions">
-          <Field label="Programm" value={firmware} disabled={active||action.busy}
-            options={[[ 'demo','Uno-Lichtvorlage'],['upload','Eigene HEX-Datei'],...(canCompile?sketchFiles.map(item=>[item.id,item.data.title]):[])]}
+          <Field label="Programm für die Simulation" value={firmware} disabled={active||action.busy}
+            options={[[ 'demo','Uno-Lichtvorlage'],['upload','Eigene HEX-Datei'],...(canCompile&&linked?[[ 'linked','Verknüpfter Sketch']]:[])]}
             onChange={setFirmware}/>
           {active?<button className="btn" onClick={stop}><Square size={16}/> Stoppen</button>:
-            <button className="btn primary" disabled={action.busy||firmware==='upload'&&!uploaded} onClick={start}><Play size={16}/> {action.busy?'Kompiliert …':'Simulation starten'}</button>}
-          {linked&&allowedRecord('code')&&<button className="btn" disabled={active||action.busy} onClick={()=>{
-            if(!dirty||window.confirm('Schaltung mit ungespeicherten Änderungen schließen?')){close();edit('code',linked)}
-          }}>Sketch in Code-IDE öffnen</button>}
+            <button className="btn primary" disabled={action.busy||firmware==='upload'&&!uploaded||firmware==='linked'&&!linked} onClick={start}><Play size={16}/> {action.busy?'Bitte warten …':'Simulation starten'}</button>}
         </div>
+        {canCode&&linked&&!canCompile&&<p className="muted small">Für den verknüpften Sketch kannst du eine kompilierte HEX-Datei laden. Das direkte Kompilieren ist auf diesem Server deaktiviert.</p>}
         {firmware==='upload'&&<label className="btn upload-label">Uno-HEX laden<input type="file" accept=".hex" disabled={active||action.busy} onChange={event=>{
           const file=event.target.files[0]
           if(file)action.run(async()=>{
@@ -242,8 +242,8 @@ export function CircuitLab({view,record,save,edit,notify,allowedRecord,close}){
         <div className="row spread"><label htmlFor="sim-serial">Serieller Monitor</label><span className="badge">A0: {state?.a0==null?'—':state.a0.toLocaleString('de-DE',{maximumFractionDigits:2})+' V'}</span></div>
         <textarea id="sim-serial" className="sim-serial" ref={serialView} readOnly value={serial} placeholder="Hier erscheint die Ausgabe des laufenden Sketches." rows={6}/>
         <div className="actions"><button className="btn" disabled={!serial} onClick={()=>download('simulation.csv',serial,'text/csv')}><Download size={16}/> Serielle Ausgabe laden</button></div>
-      </section>:<p className="message">ESP32-Aufbauten lassen sich speichern und verdrahten. Die Firmware-Simulation läuft in dieser Version auf dem Arduino Uno.</p>}
+        </>:<p className="message">ESP32-Aufbauten lassen sich speichern und verdrahten. Die Firmware-Simulation läuft auf dem Arduino Uno.</p>}
+      </section>
       {action.error&&<p className="error" role="alert">{action.error}</p>}
-    </div>
-  </Modal>
+  </div>
 }
