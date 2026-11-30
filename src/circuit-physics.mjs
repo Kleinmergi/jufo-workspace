@@ -1,3 +1,4 @@
+import { hardwareParts } from '../server/hardware-parts.mjs'
 import { endpointIds } from '../server/circuit-schema.mjs'
 
 export function connectCircuit(circuit){
@@ -20,7 +21,7 @@ export function connectCircuit(circuit){
   return {root,same,powered,supply}
 }
 
-export function electricalState(circuit,net,outputs={},peripheralLow=[]){
+export function electricalState(circuit,net,outputs={},peripheralLow=[],echo=[]){
   const fixed=new Map(), conflict=new Set(), links=new Map()
   function drive(pin,voltage){
     const node=net.root(pin)
@@ -40,6 +41,7 @@ export function electricalState(circuit,net,outputs={},peripheralLow=[]){
   drive(vcc,5)
   drive('board:3V3',3.3)
   for(const pin of peripheralLow)drive('board:'+pin,0)
+  for(const [pin,voltage] of echo)drive(pin,voltage)
   for(const [pin,state] of Object.entries(outputs)){
     if(state===3)resistance('board:'+pin,vcc,30000)
     if(state===0||state===1)drive('board:'+pin,state*5)
@@ -49,6 +51,16 @@ export function electricalState(circuit,net,outputs={},peripheralLow=[]){
     if(part.type==='resistor')resistance(id+':1',id+':2',part.value)
     if(part.type==='ldr')resistance(id+':1',id+':2',200000*Math.pow(0.0025,part.value/100))
     if(part.type==='button'&&part.value)resistance(id+':1',id+':2',0.05)
+    const model=hardwareParts[part.type]?.model
+    if(model&&net.powered(part)){
+      const supply=net.supply(part), voltage=Math.min(supply,part.value)
+      if(model==='analog')drive(id+':OUT',voltage)
+      if(model==='digital')drive(id+':OUT',part.value>=0.5?supply:0)
+      if(model==='dual'){
+        drive(id+':AO',voltage)
+        drive(id+':DO',voltage>=supply/2?supply:0)
+      }
+    }
     if(part.type==='sensor'&&net.powered(part)){
       const supply=net.supply(part)
       if(part.protocol==='analog')drive(id+':OUT',Math.min(supply,part.value))

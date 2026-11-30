@@ -1,6 +1,8 @@
 import { useEffect,useRef,useState } from 'react'
 
-export const boardWidth=740,boardHeight=420
+import { circuitWidth as boardWidth,circuitHeight as boardHeight,surfaceBounds } from '../server/circuit-schema.mjs'
+
+export { boardWidth,boardHeight }
 const initial={scale:1,x:0,y:0}
 const center={x:boardWidth/2,y:boardHeight/2}
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value))
@@ -97,7 +99,8 @@ export function useCircuitViewport(){
         const next=world(point)
         if(action.moved||distance(next,action.at)>3/current.current.scale){
           action.moved=true
-          movePart(action.part,clamp(Math.round(next.x+action.dx),515,695),clamp(Math.round(next.y+action.dy),40,368))
+          const {minX,maxX,minY,maxY}=surfaceBounds[action.part]||surfaceBounds.part
+          movePart(action.part,clamp(Math.round(next.x+action.dx),minX,maxX),clamp(Math.round(next.y+action.dy),minY,maxY))
         }
       }
       return

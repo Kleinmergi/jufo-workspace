@@ -1,11 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react'
 import { Cable,CodeXml,Cpu,Download,Play,Plus,Save,Square,Trash2 } from 'lucide-react'
 import { api,download,Field,IconButton,useAsync } from './shared'
-import { blankCircuit,circuitVoltage,cleanCircuit,endpointIds,interfaces,parts } from '../server/circuit-schema.mjs'
+import { blankCircuit,circuitVoltage,cleanCircuit,endpointIds,interfaces,parts,pinsFor,surfaceOrigins } from '../server/circuit-schema.mjs'
 import { CircuitBoard,boardNames,endpointLabel } from './circuit-board'
 import { standardParts } from '../server/sensor-catalog.mjs'
 import { CatalogPartList } from './sensor-catalog'
 import defaultHex from './unolicht.hex?raw'
+
+import { hardwareGroups,hardwareParts } from '../server/hardware-parts.mjs'
 
 const serialMax=16000
 export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,catalog,onDirty}){
@@ -14,6 +16,7 @@ export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,c
   const [version,setVersion]=useState(record.version)
   const [selected,setSelected]=useState('')
   const [search,setSearch]=useState('')
+  const [group,setGroup]=useState('all')
   const [first,setFirst]=useState('')
   const [target,setTarget]=useState('')
   const [serial,setSerial]=useState('')
@@ -35,7 +38,11 @@ export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,c
   const edited=circuit.parts.find(part=>part.id===selected)
   const locked=archived||active||action.busy
   const wireSet=new Set(circuit.wires.flat())
-  const items=[...standardParts,...catalog].filter(item=>(item.name||item.part.name).toLowerCase().includes(search.trim().toLowerCase()))
+  const hardware=edited&&hardwareParts[edited.type]
+  const normalize=text=>text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
+  const query=normalize(search)
+  const items=[...standardParts,...catalog].filter(item=>(group==='all'||(item.category||'basic')===group)&&
+    normalize(item.name||item.part.name).includes(query))
 
   useEffect(()=>{
     if(dirty||active||action.busy||record.version<=version)return
@@ -83,6 +90,11 @@ export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,c
     }
     if(archived){setCircuit(next);return}
     update(next)
+  }
+  function movePart(id,x,y){
+    if(Object.hasOwn(surfaceOrigins,id)){
+      update({...circuit,layout:{...circuit.layout,[id]:{x,y}}})
+    }else modifyPart(id,{x,y})
   }
   function removePart(){
     update({...circuit,parts:circuit.parts.filter(part=>part.id!==selected),
@@ -155,10 +167,12 @@ export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,c
         <div className="form sim-board-area">
           <div className="row spread"><h2>Steckbrett</h2><span className="muted small">{first?'Zweiten Kontakt auswählen':'Zwei Kontakte antippen, um ein Kabel zu ziehen'}</span></div>
           <CircuitBoard circuit={circuit} selected={selected} first={first} wired={wireSet} onPin={wire} onSelect={setSelected}
-            onMove={(id,x,y)=>modifyPart(id,{x,y})} leds={state?.leds??[]} locked={locked}/>
+            onMove={movePart} leds={state?.leds??[]} locked={locked}/>
         </div>
         <section className="form sim-library panel">
           <h3><Cpu size={17}/> Bauteile und Sensoren</h3>
+          <Field label="Bauteilgruppe" value={group} onChange={setGroup}
+            options={[[ 'all','Alle'],['basic','Grundbauteile und eigene Vorlagen'],...Object.entries(hardwareGroups)]}/>
           <Field label="Bauteile suchen" type="search" value={search} onChange={setSearch} placeholder="Name eingeben …"/>
           {items.length?<CatalogPartList items={items} action={item=><IconButton icon={Plus} label={(item.name||item.part.name)+' hinzufügen'}
             disabled={locked||circuit.parts.length>=24} onClick={()=>addPart(item.part)}/>}/>:<p className="muted">Keine passenden Bauteile.</p>}
@@ -187,6 +201,23 @@ export function CircuitLab({view,record,save,refresh,edit,notify,allowedRecord,c
           <h3><Cpu size={17}/> Bauteil im Aufbau</h3>
           <Field label="Bauteil bearbeiten" value={selected} options={[[ '','Bauteil auswählen'],...circuit.parts.map((part,i)=>[part.id,(part.name||parts[part.type].name)+' · '+(i+1)])]} onChange={setSelected}/>
           {edited&&<>
+            {hardware&&<>
+              <p className="muted small">Anschlüsse · {pinsFor(edited).join(', ')}</p>
+              <span className="badge">{hardware.model&&circuit.board==='uno'?'Uno-Simulation':'Verdrahtung'}</span>
+              {hardware.model==='ultrasound'&&<p className="muted small">5-V-Variante. Bei einem realen ESP32 benötigt Echo eine Pegelanpassung auf 3,3 V.</p>}
+              {circuit.board==='uno'&&hardware.model==='digital'&&<Field label="Ausgang HIGH" type="checkbox" value={edited.value>=0.5}
+                onChange={checked=>modifyPart(selected,{value:Number(checked)})}/>}
+              {circuit.board==='uno'&&['ultrasound','onewire','analog','dual'].includes(hardware.model)&&<Field
+                label={hardware.model==='ultrasound'?'Entfernung (cm)':hardware.model==='onewire'?'Temperatur (°C)':'Ausgangsspannung (V)'}
+                type="number" step="any" value={edited.value}
+                min={hardware.model==='ultrasound'?2:hardware.model==='onewire'?-55:0}
+                max={hardware.model==='ultrasound'?400:hardware.model==='onewire'?125:5}
+                onChange={value=>{
+                  const min=hardware.model==='ultrasound'?2:hardware.model==='onewire'?-55:0
+                  const max=hardware.model==='ultrasound'?400:hardware.model==='onewire'?125:5
+                  modifyPart(selected,{value:Math.max(min,Math.min(max,Number(value)))})
+                }}/>}
+            </>}
             {edited.type==='sensor'&&<>
               <p className="muted small">{interfaces[edited.protocol].name} · {interfaces[edited.protocol][circuit.board]}</p>
               {edited.protocol==='onewire'&&<Field label="Temperatur (°C)" type="number" min={-55} max={125} step="0.0625" value={edited.value}

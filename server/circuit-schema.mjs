@@ -1,3 +1,5 @@
+import { hardwareParts } from './hardware-parts.mjs'
+
 const unoDigital=Array.from({length:14},(_,i)=>'D'+i)
 const unoAnalog=Array.from({length:6},(_,i)=>'A'+i)
 export const boardPins={
@@ -14,6 +16,7 @@ export const interfaces={
   pwm:{name:'PWM / Pulssignal',pins:['VCC','GND','OUT'],uno:'z. B. D2 zur Pulsmessung',esp32:'GPIO entsprechend der Pinbelegung'}
 }
 export const parts={
+  ...hardwareParts,
   ldr:{name:'Fotowiderstand',pins:['1','2'],value:50},
   resistor:{name:'Widerstand',pins:['1','2'],value:10000},
   led:{name:'LED',pins:['A','K'],value:0},
@@ -42,6 +45,14 @@ function cleanSprite(data){
   return {data,width,height}
 }
 
+export const circuitWidth=740,circuitHeight=420
+export const surfaceBounds={
+  board:{minX:0,maxX:558,minY:0,maxY:54},
+  bb:{minX:0,maxX:461,minY:20,maxY:120},
+  part:{minX:40,maxX:700,minY:40,maxY:376}
+}
+export const surfaceOrigins={board:{x:16,y:15},bb:{x:219,y:39}}
+
 export function cleanCircuit(input){
   if(!input||!Object.hasOwn(boardPins,input.board)||!Array.isArray(input.parts)||!Array.isArray(input.wires)||input.parts.length>24||input.wires.length>120)throw Error('Prüfe Board, Bauteile und Leitungen der Schaltung.')
   const ids=new Set()
@@ -50,8 +61,13 @@ export function cleanCircuit(input){
     if(!part||typeof part.id!=='string'||!partId.test(part.id)||['board','bb'].includes(part.id)||ids.has(part.id)||!Object.hasOwn(parts,part.type))throw Error('Die Schaltung enthält ein ungültiges Bauteil.')
     ids.add(part.id)
     const {type,id}=part
-    const result={id,type,x:safeNumber(part.x,560,515,695),y:safeNumber(part.y,55,25,368),
+    const result={id,type,x:safeNumber(part.x,560,surfaceBounds.part.minX,surfaceBounds.part.maxX),y:safeNumber(part.y,55,25,surfaceBounds.part.maxY),
       value:safeNumber(part.value,parts[type].value,type==='resistor'?1:0,type==='resistor'?1e8:type==='ldr'?100:65535)}
+    const model=hardwareParts[type]?.model
+    if(model==='onewire')result.value=safeNumber(part.value,22,-55,125)
+    if(model==='ultrasound')result.value=safeNumber(part.value,100,2,400)
+    if(model==='analog'||model==='dual')result.value=safeNumber(part.value,1,0,circuitVoltage(input.board))
+    if(model==='digital')result.value=safeNumber(part.value,0,0,1)
     if(type==='sensor'){
       if(!Object.hasOwn(interfaces,part.protocol))throw Error('Wähle eine Schnittstelle für den eigenen Sensor.')
       const text=(value,length)=>typeof value==='string'?value.trim().slice(0,length):''
@@ -78,6 +94,16 @@ export function cleanCircuit(input){
     return result
   })
   const circuit={board:input.board,parts:components,wires:[]}
+  if(input.layout&&typeof input.layout==='object'){
+    const layout={}
+    for(const [id,origin] of Object.entries(surfaceOrigins)){
+      if(!input.layout[id])continue
+      const bounds=surfaceBounds[id]
+      layout[id]={x:safeNumber(input.layout[id].x,origin.x,bounds.minX,bounds.maxX),
+        y:safeNumber(input.layout[id].y,origin.y,bounds.minY,bounds.maxY)}
+    }
+    if(Object.keys(layout).length)circuit.layout=layout
+  }
   const endpoints=new Set(endpointIds(circuit)), seen=new Set()
   for(const wire of input.wires){
     if(!Array.isArray(wire)||wire.length!==2||wire[0]===wire[1]||!wire.every(id=>endpoints.has(id)))throw Error('Eine Leitung hat einen ungültigen Anschluss.')

@@ -774,3 +774,7 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .sim-code-preview{max-height:255px;margin:0;overflow:auto;white-space:pre;background:var(--surface);padding:10px}
 .sim-program .field{flex:1 1 240px}
 @media(max-width:940px){.sim-workbench,.sensor-catalog-edit{grid-template-columns:minmax(0,1fr)}.sim-library .sensor-catalog-list{max-height:240px}}
+
+.sim-movable-surface{cursor:grab}
+.sim-pcb.uno{fill:#096268;stroke:#4ca6a2}
+.sim-pcb.esp32{fill:#26343e;stroke:#758c9b}

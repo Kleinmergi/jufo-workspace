@@ -1,3 +1,5 @@
+import { hardwareParts } from '../server/hardware-parts.mjs'
+import { standardParts,studentCircuitAllowed } from '../server/sensor-catalog.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -89,4 +91,35 @@ test('1-Wire-Modell liefert eigene Temperatur über den Scratchpad-Registersatz'
     wait(54)
   }
   assert.equal(raw/16,21.5)
+})
+
+
+test('X40-Katalog, Verbindungspins und gespeicherte Positionen',()=>{
+  assert.equal(Object.values(hardwareParts).filter(part=>part.category==='kit').length,41)
+  assert.deepEqual(hardwareParts.ne555.pins,['GND','TRIG','OUT','RESET','CONT','THRES','DISCH','VCC'])
+  const circuit=cleanCircuit({board:'esp32',layout:{board:{x:300,y:21},bb:{x:220,y:88}},
+    parts:[{id:'distance',type:'hc-sr04',x:205,y:231,value:80}],wires:[['board:GPIO21','distance:TRIG'],['distance:ECHO','bb:A2']]})
+  assert.deepEqual(circuit.layout,{board:{x:300,y:21},bb:{x:220,y:88}})
+  assert.equal(circuit.parts[0].x,205)
+  assert.ok(studentCircuitAllowed(circuit,null,standardParts))
+  assert.throws(()=>cleanCircuit({...circuit,wires:[['board:GPIO22','distance:XYZ']]}),/ungültigen Anschluss/)
+})
+
+test('HC-SR04 gibt erst nach dem Triggerimpuls ein entfernungsabhängiges Echo aus',()=>{
+  // SBI DDRD2, SBI PORTD2, pause for >10 µs, CBI PORTD2, then spin.
+  const instructions=[0x9a52,0x9a5a,...Array(200).fill(0),0x985a,0xcfff]
+  const bytes=instructions.flatMap(word=>[word&255,word>>8])
+  const hexRow=(offset,chunk)=>{
+    const data=[chunk.length,offset>>8,offset&255,0,...chunk]
+    data.push((-data.reduce((a,b)=>a+b,0))&255)
+    return ':'+data.map(byte=>byte.toString(16).padStart(2,'0')).join('')
+  }
+  const hex=[...Array.from({length:Math.ceil(bytes.length/16)},(_,i)=>hexRow(i*16,bytes.slice(i*16,i*16+16))),':00000001FF'].join('\n')
+  const circuit=cleanCircuit({board:'uno',parts:[{id:'hcsr',type:'hc-sr04',value:100}],
+    wires:[['board:5V','hcsr:VCC'],['board:GND','hcsr:GND'],['board:D2','hcsr:TRIG'],['board:A0','hcsr:ECHO']]})
+  const model=avrCircuit(hex,circuit,()=>{})
+  assert.equal(model.run(1000).a0,0)
+  assert.equal(model.run(4000).a0,5)
+  assert.equal(model.run(90000).a0,5)
+  assert.equal(model.run(2000).a0,0)
 })

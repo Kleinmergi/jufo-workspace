@@ -2,7 +2,7 @@ import React from 'react'
 import { Hand, Maximize, Minus, Plus } from 'lucide-react'
 import { IconButton } from './shared'
 import { boardHeight,boardWidth,useCircuitViewport } from './circuit-viewport'
-import { boardPins,holes,parts } from '../server/circuit-schema.mjs'
+import { boardPins,holes,parts,surfaceOrigins } from '../server/circuit-schema.mjs'
 import { partSprite } from './circuit-sprites'
 
 const labels={ldr:'LDR',resistor:'R',led:'LED',button:'Taster',sensor:'Sensor'}
@@ -19,13 +19,16 @@ const palette=['#2dd4bf','#f59e0b','#60a5fa','#f472b6','#a78bfa','#f87171']
 export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove,leds,locked}){
   const viewport=useCircuitViewport()
   const {view,svg,hand,panning,events,hoverPin,cursor}=viewport
+  const controller={id:'board',...(circuit.layout?.board||surfaceOrigins.board)}
+  const breadboard={id:'bb',...(circuit.layout?.bb||surfaceOrigins.bb)}
   const points=new Map()
-  boardPins[circuit.board].forEach((pin,i)=>points.set('board:'+pin,[i<16?28:184,57+(i%16)*20]))
+  const grabSurface=(event,surface)=>viewport.startPart(event,surface,()=>{},locked)
+  boardPins[circuit.board].forEach((pin,i)=>points.set('board:'+pin,[controller.x+(i<16?12:168),controller.y+42+(i%16)*20]))
   holes.forEach(id=>{
     const pin=id[3], row=Number(id.slice(4))
     const col='ABCDE FGHIJ'.indexOf(pin)
     const x=pin==='+'?240:pin==='−'?476:265+col*18
-    points.set(id,[x,94+(row-1)*24])
+    points.set(id,[x+breadboard.x-219,breadboard.y+55+(row-1)*24])
   })
   const sprites=circuit.parts.map(part=>{
     const sprite=partSprite(part)
@@ -51,24 +54,41 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
       viewBox={`0 0 ${boardWidth} ${boardHeight}`} aria-label="Steckbrett und Mikrocontroller" tabIndex={0}
       {...events} onPointerMove={event=>events.onPointerMove(event,onMove,Boolean(first)&&!hand&&!locked)}>
     <g className="sim-scene" transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
-    <rect className="sim-pcb" x="16" y="15" width="182" height="366" rx="15"/>
-    <text className="sim-silkscreen" x="42" y="36">{boardNames[circuit.board]}</text>
-    <rect x="76" y="129" width="48" height="108" rx="5" fill="#172221" stroke="#8ca5a3"/>
-    <path d="M77 145h-9m9 15h-9m9 15h-9m9 15h-9m9 15h-9m9 15h-9M124 145h9m-9 15h9m-9 15h9m-9 15h9m-9 15h9m-9 15h9" stroke="#b5c8bc" strokeWidth="3"/>
-    <rect x="82" y="257" width="36" height="36" rx="4" fill="#b5c8bc"/>
+    <g data-part="board" className="sim-movable-surface" transform={`translate(${controller.x-16} ${controller.y-15})`}
+      onPointerDown={event=>grabSurface(event,controller)}>
+      <title>{boardNames[circuit.board]} verschieben</title>
+      <rect className={'sim-pcb '+circuit.board} x="16" y="15" width="182" height="366" rx="15"/>
+      <text className="sim-silkscreen" x="42" y="36">{boardNames[circuit.board]}</text>
+      {circuit.board==='uno'?<>
+        <rect x="76" y="129" width="48" height="108" rx="5" fill="#172221" stroke="#8ca5a3"/>
+        <path d="M77 145h-9m9 15h-9m9 15h-9m9 15h-9m9 15h-9M124 145h9m-9 15h9m-9 15h9m-9 15h9m-9 15h9" stroke="#b5c8bc" strokeWidth="3"/>
+        <rect x="83" y="278" width="45" height="61" rx="5" fill="#b6c9c5" stroke="#e0ecec" strokeWidth="3"/>
+        <rect x="49" y="299" width="25" height="39" rx="5" fill="#182227"/>
+      </>:<>
+        <rect x="65" y="75" width="82" height="100" rx="5" fill="#343a3b" stroke="#8ca5a3"/>
+        <path d="M74 91h10v-8h10v8h10v-8h10v8h10v-8h11" fill="none" stroke="#d9b870" strokeWidth="2"/>
+        <rect x="73" y="103" width="66" height="63" rx="3" fill="#b5c1c4"/>
+        <text x="106" y="139" fill="#283e4b" fontSize="8" textAnchor="middle">ESP32-WROOM</text>
+        <rect x="86" y="303" width="42" height="28" rx="8" fill="#b8c6cb"/>
+        <rect x="91" y="308" width="32" height="10" rx="4" fill="#37424d"/>
+      </>}
+    </g>
+    <g data-part="bb" className="sim-movable-surface" transform={`translate(${breadboard.x-219} ${breadboard.y-39})`}
+      onPointerDown={event=>grabSurface(event,breadboard)}>
+      <title>Steckbrett verschieben</title>
     <rect className="sim-breadboard" x="219" y="39" width="279" height="300" rx="15"/>
     <text className="sim-board-label" x="232" y="22">Steckbrett</text>
     <path d="M354 80v238" stroke="#b3b2a9" strokeWidth="5"/>
     {['+','−'].map((rail,i)=><path key={rail} d={`M${i?484:232} 83v237`} stroke={i?'#426ca5':'#cf5454'} strokeWidth="3"/>)}
     {[...'ABCDE FGHIJ'].map((col,i)=>col!==' '&&<text key={col} className="sim-hole-label" x={265+i*18} y="75" textAnchor="middle">{col}</text>)}
     {Array.from({length:10},(_,i)=><text key={i} className="sim-hole-label" x="354" textAnchor="middle" y={98+i*24}>{i+1}</text>)}
-    <text className="sim-board-label" x="518" y="22">Bauteile</text>
+    </g>
     {sprites.map(({part,sprite,x,y,width,height})=><g key={part.id} data-part={part.id}
       onPointerDown={event=>viewport.startPart(event,part,onSelect,locked)}>
-      <title>{part.name||parts[part.type].name}</title>
+      <title>{part.name||parts[part.type].name} · ziehen zum Verschieben</title>
       <rect className={'sim-part'+(selected===part.id?' selected':'')+(leds.includes(part.id)?' lit':'')} x={part.x-39} y={part.y-34} width="78" height="77" rx="10"/>
       <image className="sim-part-image" href={sprite.data} x={x} y={y} width={width} height={height}/>
-      <text className="sim-part-label" x={part.x} y={part.y+39} textAnchor="middle">{labels[part.type]}</text>
+      <text className="sim-part-label" x={part.x} y={part.y+39} textAnchor="middle">{labels[part.type]||parts[part.type].label}</text>
     </g>)}
     {circuit.wires.map(([a,b],i)=>{
       const [x1,y1]=points.get(a),[x2,y2]=points.get(b)
@@ -85,11 +105,11 @@ export function CircuitBoard({circuit,selected,first,wired,onPin,onSelect,onMove
         <title>{endpointLabel(circuit,id)}</title>
         <circle cx={cx} cy={cy} r="8" className="sim-pin-target"/>
         <circle cx={cx} cy={cy} r={board?5:4}/>
-        {board&&<text className="sim-silkscreen" x={cx+(cx<100?11:-11)} y={cy+3} textAnchor={cx<100?'start':'end'}>{pin}</text>}
+        {board&&<text className="sim-silkscreen" x={cx+(cx-controller.x<90?11:-11)} y={cy+3} textAnchor={cx-controller.x<90?'start':'end'}>{pin}</text>}
       </g>
     })}
     </g>
     </svg>
-    <p className="muted small sim-viewport-help">Hintergrund ziehen zum Verschieben · Strg/⌘ + Mausrad oder zwei Finger zum Zoomen</p>
+    <p className="muted small sim-viewport-help">Boards am Gehäuse ziehen · Hintergrund ziehen für die Ansicht · Strg/⌘ + Mausrad oder zwei Finger zum Zoomen</p>
   </div>
 }

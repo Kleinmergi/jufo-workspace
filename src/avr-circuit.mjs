@@ -4,6 +4,8 @@ import {
   AVRTWI, twiConfig, AVRSPI, spiConfig, PinState
 } from 'avr8js'
 import { connectCircuit,electricalState } from './circuit-physics.mjs'
+import { hardwareParts } from '../server/hardware-parts.mjs'
+import { ultrasoundDevice } from './ultrasound.mjs'
 import { oneWireDevice } from './one-wire.mjs'
 
 export function firmwareWords(hex){
@@ -86,7 +88,7 @@ export function avrCircuit(hex,circuit,onByte){
     }
     cpu.addClockEvent(()=>spi.completeTransfer(value),spi.transferCycles)
   }
-  const oneWireParts=circuit.parts.filter(part=>part.type==='sensor'&&part.protocol==='onewire'&&net.powered(part))
+  const oneWireParts=circuit.parts.filter(part=>((part.type==='sensor'&&part.protocol==='onewire')||hardwareParts[part.type]?.model==='onewire')&&net.powered(part))
   const lowPins=new Set()
   const oneWire=boardPins.flatMap(({name})=>{
     const attached=oneWireParts.filter(part=>wired(part,{DQ:name}))
@@ -97,6 +99,19 @@ export function avrCircuit(hex,circuit,onByte){
       ()=>cpu.cycles)
     return [{name,device}]
   })
+  const echo=new Map()
+  const ultrasound=circuit.parts.flatMap(part=>{
+    if(hardwareParts[part.type]?.model!=='ultrasound'||!net.powered(part)||net.supply(part)!==5)return []
+    const pin=boardPins.find(({name})=>wired(part,{TRIG:name}))
+    if(!pin)return []
+    const endpoint=part.id+':ECHO'
+    echo.set(endpoint,0)
+    const observe=ultrasoundDevice(part,(callback,cycles)=>cpu.addClockEvent(callback,cycles),voltage=>{
+      echo.set(endpoint,voltage)
+      refresh(true,false)
+    },()=>cpu.cycles)
+    return [{pin:pin.name,observe}]
+  })
   let lastSignature='', state=null
   function refresh(force=false,observe=true){
     if(spiPart&&selectSpi()!==spiPart){spiPart=null;spiIndex=-1}
@@ -105,7 +120,8 @@ export function avrCircuit(hex,circuit,onByte){
     if(!force&&signature===lastSignature)return
     lastSignature=signature
     if(observe)for(const {name,device} of oneWire)device.observe(outputs[name]===PinState.Low)
-    state=electricalState(circuit,net,outputs,lowPins)
+    if(observe)for(const device of ultrasound)device.observe(outputs[device.pin]===PinState.High)
+    state=electricalState(circuit,net,outputs,lowPins,echo)
     if(state.shorted)return
     for(const {port,bit,name} of boardPins){
       const volts=state.voltage('board:'+name)
