@@ -1,12 +1,15 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci
 COPY index.html vite.config.js ./
 COPY public public
 COPY src src
 COPY server/presentation.mjs server/source-links.mjs server/measurement-schema.mjs server/code-path.mjs server/sensor-templates.mjs server/circuit-schema.mjs server/sensor-catalog.mjs server/hardware-parts.mjs server/sensor-dashboard.mjs server/
-RUN npm run build && npm prune --omit=dev
+RUN export npm_config_cache=/tmp/jufo-npm-cache \
+    && npm ci \
+    && npm run build \
+    && npm prune --omit=dev \
+    && rm -rf "$npm_config_cache"
 
 FROM node:24-bookworm-slim
 WORKDIR /app
