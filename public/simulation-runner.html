@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Isolierte Berechnung</title>
+<script>
+  const appOrigin = new URL(location.href).origin
+  let worker = null
+  let timer = null
+
+  function clearRun() {
+    clearTimeout(timer)
+    worker?.terminate()
+    worker = null
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== appOrigin) return
+    const { type, id, source } = event.data || {}
+    if (type === 'simulation-connect') {
+      parent.postMessage({ type: 'simulation-ready' }, appOrigin)
+      return
+    }
+    if (type !== 'simulate' || typeof id !== 'number' || typeof source !== 'string' || source.length > 2000000) return
+    clearRun()
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+    function reply(result) {
+      clearRun()
+      parent.postMessage({ type: 'simulation-result', id, ...result }, appOrigin)
+    }
+    try {
+      worker = new Worker(url)
+      worker.onmessage = ({ data }) => reply({ result: data })
+      worker.onerror = error => {
+        error.preventDefault()
+        reply({ error: error.message || 'Die Berechnung konnte nicht gestartet werden.' })
+      }
+      timer = setTimeout(() => reply({ error: 'Rechenzeitlimit erreicht. Verringere die Anzahl der Schritte oder prüfe die Schleifen.' }), 5000)
+    } catch (error) {
+      reply({ error: error.message })
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  })
+
+  parent.postMessage({ type: 'simulation-ready' }, appOrigin)
+</script>
+</html>

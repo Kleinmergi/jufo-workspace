@@ -1,14 +1,15 @@
 import React,{lazy,Suspense,useState} from 'react'
-import { ArrowLeft, ArrowUpRight, Atom, CodeXml, Image, Search, Star, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Atom, CodeXml, FlaskConical, Image, Search, Star, Wrench } from 'lucide-react'
 import { Empty, Field, Heading, IconButton, Modal, ModuleIcon, Spinner } from './shared'
 import { projectPresentation } from './presentation'
 import { liteModules } from './lite'
 import { categories, modes, nativeTools, startingPoints, tools } from './tool-catalog'
 import './toolbox.css'
 
+const SimulationStudio=lazy(()=>import('./simulation-studio'))
 const ParticleLab=lazy(()=>import('./particle-lab'))
 const ImageLab=lazy(()=>import('./image-lab'))
-const toolViews={partikel:ParticleLab,bildanalyse:ImageLab}
+const toolViews={partikel:ParticleLab,bildanalyse:ImageLab,simulation:SimulationStudio}
 const modeActions={web:'Öffnen',app:'App / Download',code:'Dokumentation'}
 const normalize=value=>value.toLowerCase().replace(/ß/g,'ss').normalize('NFD').replace(/\p{Diacritic}/gu,'')
 const orderedTools=[...tools].sort((a,b)=>(a.mode==='native'?-1:0)-(b.mode==='native'?-1:0)||a.name.localeCompare(b.name,'de'))
@@ -22,7 +23,7 @@ function readFavorites(key){
 }
 
 function ToolCard({tool,favorite,toggle,chooseProject}){
-  const Icon=tool.id==='partikel'?Atom:tool.id==='bildanalyse'?Image:null
+  const Icon=tool.id==='partikel'?Atom:tool.id==='bildanalyse'?Image:tool.id==='simulation'?FlaskConical:null
   return <article className={'panel toolbox-card'+(tool.mode==='native'?' toolbox-native':'')}>
     <div className="toolbox-card-top">
       <span className="toolbox-mode">{modes[tool.mode]}</span>
@@ -68,7 +69,7 @@ export default function Toolbox({user,opened,projects,lite,onProject}){
 
   if(Lab)return <div className="toolbox">
     <a className="text-button toolbox-back" href="#werkzeuge"><ArrowLeft size={17}/> Werkzeugkatalog</a>
-    <Suspense fallback={<Spinner/>}><Lab/></Suspense>
+    <Suspense fallback={<Spinner/>}><Lab userId={user.id} projects={projects}/></Suspense>
   </div>
 
   const words=normalize(query).trim().split(/\s+/).filter(Boolean)
@@ -79,7 +80,7 @@ export default function Toolbox({user,opened,projects,lite,onProject}){
   })
 
   return <div className="toolbox">
-    <Heading title="Wissenschaftliche Werkzeuge" subtitle={tools.length+' Werkzeuge zum Messen, Auswerten und Simulieren.'} icon={Wrench}/>
+    <Heading title="Wissenschaftliche Werkzeuge" subtitle={tools.length+' Werkzeuge zum Messen, Auswerten und Simulieren.'} icon={Wrench} actions={<a className="btn primary" href="#werkzeuge/simulation"><FlaskConical size={17}/> Simulationslabor</a>}/>
     <div className="panel toolbox-filter">
       <label className="toolbox-search">
         <Search size={20} aria-hidden="true"/>

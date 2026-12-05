@@ -37,6 +37,7 @@ export function ProjectPhaseCards({can,go}){
         <h2><Icon size={20}/> {label}</h2><p>{description}</p>
         <div className="actions">
           {visible.map(id=><button type="button" className="btn" key={id} aria-label={labels.get(id)+' öffnen'} onClick={()=>go(id)}>{labels.get(id)} <ArrowRight size={13}/></button>)}
+          {label==='Durchführung'&&<a className="btn" href="#werkzeuge/simulation">Simulationslabor <ArrowRight size={13}/></a>}
           {label==='Auswertung'&&<a className="btn" href="#werkzeuge">Werkzeugkatalog <ArrowRight size={13}/></a>}
         </div>
       </article>

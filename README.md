@@ -102,7 +102,7 @@ Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten ve
 
 ## Wissenschaftliche Werkzeuge und Projektphasen
 
-Die Projektübersicht und die Seitenleiste ordnen Module nach **Projektplanung**, **Durchführung** und **Auswertung**. Das Menü **Werkzeuge** ist projektübergreifend in Full und Lite erreichbar. Der Katalog enthält 127 Einträge in zwölf Fachbereichen mit Aufgabensuche, Zugangsfilter und lokal gemerkten Favoriten. Die Karten öffnen Herstellerseiten, Webanwendungen und Quellcode, sofern hinterlegt. Bildanalyse und Brownsche Partikelsimulation laufen direkt im Workspace und exportieren CSV. Fachrecherche: [EPFL-Bildanalyse-Katalog](https://github.com/EPFL-Center-for-Imaging/awesome-scientific-image-analysis), [ImageJ Software Index](https://imagej.github.io/software/), [LAMMPS-Ökosystem](https://www.lammps.org/ecosystem/othercodes/) und die auf den Karten verlinkten offiziellen Angebote.
+Die Projektübersicht und die Seitenleiste ordnen Module nach **Projektplanung**, **Durchführung** und **Auswertung**. Das Menü **Werkzeuge** ist projektübergreifend in Full und Lite erreichbar. Der Katalog enthält 128 Einträge in zwölf Fachbereichen mit Aufgabensuche, Zugangsfilter und lokal gemerkten Favoriten. Die Karten öffnen Herstellerseiten, Webanwendungen und Quellcode, sofern hinterlegt. Bildanalyse und Brownsche Partikelsimulation laufen direkt im Workspace und exportieren CSV. Fachrecherche: [EPFL-Bildanalyse-Katalog](https://github.com/EPFL-Center-for-Imaging/awesome-scientific-image-analysis), [ImageJ Software Index](https://imagej.github.io/software/), [LAMMPS-Ökosystem](https://www.lammps.org/ecosystem/othercodes/) und die auf den Karten verlinkten offiziellen Angebote.
 
 ### SQLite im Projekt
 
@@ -120,3 +120,13 @@ In **Durchführung → Sensor-Dashboards** ein Dashboard anlegen. Es enthält ei
 - Das Dashboard verarbeitet pro Datenquelle bis zu 1.000 der jüngsten Messpunkte. Beim Speichern des Dashboards wird die Schaltung der Knoten gespeichert. Messwerte können separat als Messreihe gesichert werden.
 
 Die Klassenansicht steuert, welche Projektmodule im Schülerkonto erscheinen. Bei individuell konfigurierten Projekten können **SQL-Datenbanken** und **Sensor-Dashboards** in **Klassenansicht** aktiviert werden.
+
+### Simulationslabor für eigene Modelle
+
+Öffne **Werkzeuge → Simulationslabor** oder den Link unter **Durchführung** im Projekt. Die Karten lassen sich wischen oder mit den Pfeiltasten-Schaltflächen wechseln. Jede Vorlage verbindet eine Forschungsfrage mit einer gezielten Änderung und einem Prüfkriterium.
+
+- Sechs Startpunkte stehen zur Verfügung: nichtlineares Pendel, Diffusion, Euler-Schrittweite, Monte-Carlo-Messunsicherheit, Kalibrierung mit eigenen CSV-Messdaten und ein offenes Modellgerüst.
+- Der vollständige JavaScript-Code ist editierbar. **Rechnen** führt ihn in einem isolierten Browser-Worker aus. Formeln, Algorithmen und Einheiten lassen sich ändern. Die Berechnung braucht keinen Netzwerkzugriff.
+- [ODEX](https://github.com/littleredcomputer/odex-js) steht als `ode.Solver` bereit, [Simple Statistics](https://simple-statistics.github.io/docs/) als `stats` und [seedrandom](https://github.com/davidbau/seedrandom) als `seedrandom(seed)`. Eingelesene Tabellen stehen über `csv.headers` und `csv.rows` bereit. Mit `chart`, `table` und `log` erzeugt der eigene Code Ausgaben.
+- Merke einen Lauf, ändere eine Modellgröße und rechne erneut. Diagramme mit passenden Achsen und Titel werden überlagert, Tabellen bleiben separat sichtbar.
+- Diagramm- und Tabellendaten lassen sich als CSV herunterladen. Das JSON-Laufprotokoll enthält den tatsächlich ausgeführten Code, Eingabedaten und Ergebnisse einschließlich eines gemerkten Vergleichslaufs. Es kann in den Projektdateien abgelegt werden. Entwürfe im Editor speichert der Browser je Benutzer und Vorlage auf dem Gerät.

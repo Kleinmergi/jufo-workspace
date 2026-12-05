@@ -975,6 +975,9 @@ app.use('/api',(req,res)=>res.status(404).json({error:'Schnittstelle nicht gefun
 const client=resolve('dist')
 if(existsSync(client)){
   app.use(express.static(client,{setHeaders(res,path){
+    if(path===join(client,'simulation-runner.html')){
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+    }
     if(/[/\\]sql-worker-[\w-]+\.js$/.test(path)){
       res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
     }

@@ -15,6 +15,7 @@ export const categories = {
 
 export const modes = { native:'Im Workspace', web:'Browser', app:'App / Download', code:'Code / Bibliothek' }
 export const nativeTools = [
+  { id:'simulation', name:'Simulationslabor', category:'simulation', mode:'native', description:'Entwickle eigene Modelle mit JavaScript und wissenschaftlichen Bibliotheken. Starte mit einer Vorlage, ändere Gleichungen oder analysiere eigene CSV-Messwerte.', keywords:'eigene simulation programmieren ode differentialgleichung regression seed monte carlo schrittweite statistik' },
   { id:'partikel', name:'Partikelsimulation', category:'simulation', mode:'native', description:'Simuliere Brownsche Bewegung in 2D. Vergleiche die mittlere quadratische Verschiebung mit 4Dt und exportiere die Messreihe.', keywords:'diffusion brownsche bewegung zufallsbewegung partikel teilchen random walk msd csv' },
   { id:'bildanalyse', name:'Bildanalyse', category:'image', mode:'native', description:'Miss Helligkeit und Flächenanteile in Fotos. Wähle einen Bildausschnitt, prüfe einen Schwellenwert und exportiere das Histogramm.', keywords:'pixel jpg png intensität helligkeit foto roi maske helligkeitsprofil mikroskopie rgb csv' },
   { id:'sql', name:'SQL-Datenbanken', category:'statistics', mode:'native', module:'sql', description:'Lege im Projekt Tabellen an, verbinde sie mit JOINs und speichere Abfrageergebnisse als Messreihe.', keywords:'sqlite datenbank join abfrage sql relational' },
