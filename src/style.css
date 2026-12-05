@@ -778,3 +778,13 @@ input[type=checkbox]{accent-color:var(--green);width:16px;height:16px;flex:none}
 .sim-movable-surface{cursor:grab}
 .sim-pcb.uno{fill:#096268;stroke:#4ca6a2}
 .sim-pcb.esp32{fill:#26343e;stroke:#758c9b}
+
+.project-phase-nav-group { padding-top: 9px; }
+.project-phase-nav-title { display: block; padding: 6px 10px 3px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.collapsed .project-phase-nav-title { display: none; }
+.project-phase-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 12px; margin-bottom: 20px; }
+.project-phase-card { display: flex; flex-direction: column; padding: 15px; gap: 8px; }
+.project-phase-card h2 svg { margin-right: 4px; color: var(--link,var(--green)); }
+.project-phase-card p { color: var(--muted); font-size: 13px; }
+.project-phase-card .actions { margin-top: auto; padding-top: 4px; }
+@media (max-width: 860px) { .shell .project-phase-nav-title { display: block; } }

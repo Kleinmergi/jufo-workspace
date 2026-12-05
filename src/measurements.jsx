@@ -236,6 +236,6 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
 }
 export function Measurements({view,edit}){
   const rows=view.records.filter(r=>r.type==='dataset')
-  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." actions={<NewButton disabled={view.project.data.archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>}/>
+  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." actions={<><a className="btn" href="#werkzeuge">Werkzeugkatalog</a><NewButton disabled={view.project.data.archived} onClick={()=>edit('dataset')}>Messreihe</NewButton></>}/>
     {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder importiere eine CSV-Datei.</Empty>}</>
 }

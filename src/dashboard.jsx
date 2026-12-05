@@ -1,5 +1,6 @@
 import React from 'react'
 import { ArrowRight, CalendarDays, CircleCheck, Flag, LayoutGrid, ListTodo, Activity, TriangleAlert, Milestone, Layers3, Calendar, MoreHorizontal, Plus, FlaskConical } from 'lucide-react'
+import { ProjectPhaseCards } from './project-phases'
 import { ModuleTiles, recordModule } from './presentation'
 import { ActivityList, Avatar, Empty, Heading, IconButton, NewButton, Panel, Progress, stats, TaskCheck, TextLink, today, inOrder, pretty, clock } from './shared'
 
@@ -25,6 +26,7 @@ export function Dashboard({view,user,go,edit,patch,projectMenu,presentation}){
       <div className="metric"><span><ListTodo/> Offene Aufgaben</span><strong>{s.open.length}</strong><small className={s.late.length?'late':'muted'}>{s.late.length?s.late.length+' überfällig':'Keine überfälligen'}</small></div>
       <div className="metric"><span><Flag/> Meilensteine</span><strong>{s.achieved}<small> / {s.milestones.length}</small></strong><small className="muted">{s.milestones.length-s.achieved} geplant</small></div>
     </div>}
+    <ProjectPhaseCards can={can} go={go}/>
     <ModuleTiles visible={presentation.modules} layout={presentation.layout} go={go}/>
     {presentation.widgets.length>0&&<div className="dash-grid">
         {show('milestone')&&<Panel title="Nächster Meilenstein" icon={Flag} action={can('gantt')&&<TextLink onClick={()=>go('gantt')}>Zeitplan</TextLink>}>
