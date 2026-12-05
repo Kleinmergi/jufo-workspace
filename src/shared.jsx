@@ -1,14 +1,14 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
-import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle, Cpu, GitBranch, CodeXml } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle, Cpu, GitBranch, CodeXml, Database, Workflow } from 'lucide-react'
 
 export const modules = [
   ['overview','Übersicht',LayoutGrid],['tasks','Aufgaben',ListTodo],['calendar','Kalender',CalendarDays],['gantt','Zeitplan',GanttChartSquare],
   ['journal','Forschungstagebuch',BookOpen],['source','Recherche',Search],['experiment','Experimente',FlaskConical],['dataset','Messdaten',ChartNoAxesCombined],
-  ['files','Dateien',FolderOpen],['team','Team',Users],['onenote','OneNote',NotebookPen],['report','Forschungsbericht',ClipboardList],['sensor','Sensorlabor',Cpu],['versions','Versionen',GitBranch],['ide','Code-IDE',CodeXml]
+  ['files','Dateien',FolderOpen],['team','Team',Users],['onenote','OneNote',NotebookPen],['report','Forschungsbericht',ClipboardList],['sensor','Sensorlabor',Cpu],['versions','Versionen',GitBranch],['ide','Code-IDE',CodeXml],['sql','SQL-Datenbanken',Database],['sensorDashboard','Sensor-Dashboards',Workflow]
 ]
 export const moduleArtwork = {
   tasks:'aufgaben',calendar:'kalender',gantt:'kalender',journal:'tagebuch',source:'teleskop',
-  experiment:'labor',dataset:'labor',files:'dateien',team:'dateien',sensor:'labor',onenote:'tagebuch',report:'tagebuch'
+  experiment:'labor',dataset:'labor',files:'dateien',team:'dateien',sensor:'labor',onenote:'tagebuch',report:'tagebuch',sql:'dateien',sensorDashboard:'labor'
 }
 export const ProjectModuleContext=createContext(null)
 
@@ -16,7 +16,7 @@ export function ModuleIcon({module,size=22}){
   const Icon=modules.find(([id])=>id===module)?.[2]
   return Icon?<span className="module-icon" data-module={module} aria-hidden="true"><Icon size={size}/></span>:null
 }
-export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',code:'Code-Datei',project:'Projekt',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
+export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',sensorDashboard:'Sensor-Dashboard',code:'Code-Datei',project:'Projekt',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}
 export const roleNames={admin:'Administration',teacher:'Lehrkraft',student:'Schülerkonto'}
 export async function api(path,options={}){
   const {method='GET',body,signal}=options
@@ -94,6 +94,21 @@ export function ActivityList({items,edit,records}){
     const item=records?.find(r=>r.id===a.target)
     return <li key={a.seq}><span className="activity-dot"/><div><b>{a.name||'Entferntes Konto'}</b> <span className="muted">{a.action}</span><div>{item?<button className="text-button" onClick={()=>edit(item.type,item)}>{a.title} <ArrowUpRight size={12}/></button>:a.title}</div><time>{clock(a.created)}</time></div></li>
   })}</ul>
+}
+const navigationAttempt='jufo:navigation-attempt'
+export const canLeave=()=>window.dispatchEvent(new Event(navigationAttempt,{cancelable:true}))
+export function useUnsavedChanges(dirty,message){
+  useEffect(()=>{
+    if(!dirty)return
+    const warn=event=>{event.preventDefault();event.returnValue=''}
+    const confirm=event=>{if(!window.confirm(message))event.preventDefault()}
+    window.addEventListener('beforeunload',warn)
+    window.addEventListener(navigationAttempt,confirm)
+    return ()=>{
+      window.removeEventListener('beforeunload',warn)
+      window.removeEventListener(navigationAttempt,confirm)
+    }
+  },[dirty,message])
 }
 export function useAsync(){
   const [error,setError]=useState(''),[busy,setBusy]=useState(false)

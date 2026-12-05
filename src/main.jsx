@@ -1,16 +1,20 @@
 import React,{lazy,Suspense,useCallback,useEffect,useState} from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
-import { ArrowLeft, Bell, ChevronDown, FlaskConical, LayoutGrid, Menu, PanelLeftClose, PanelLeftOpen, Settings, Sun, Moon, Eye, X } from 'lucide-react'
-import { ActivityList, api, Avatar, Brand, Empty, Heading, IconButton, inOrder, Modal, ModuleIcon, modules, overdue, ProjectModuleContext, roleNames, Spinner, today } from './shared'
+import { ArrowLeft, Bell, ChevronDown, FlaskConical, LayoutGrid, Menu, PanelLeftClose, PanelLeftOpen, Settings, Sun, Moon, Eye, X, Wrench } from 'lucide-react'
+import { ActivityList, api, Avatar, Brand, canLeave, Empty, Heading, IconButton, inOrder, Modal, ModuleIcon, modules, overdue, ProjectModuleContext, roleNames, Spinner, today } from './shared'
 import { normalizePresentation } from '../server/presentation.mjs'
 import { PresentationSettings, projectPresentation, recordModule } from './presentation'
 import { LiteDatasetEditor, LiteHome, LiteMeasurements, LiteNotes, LiteTasks, liteModules } from './lite'
+import { ProjectNavigation } from './project-phases'
 import { Dashboard, Portfolio } from './dashboard'
 import { CalendarView, Gantt, Tasks } from './planning'
 import { Account, Admin, Auth, Join, ProjectForm, ProjectMenu } from './settings'
 import './style.css'
 
+const SqlWorkspace=lazy(()=>import('./sql-workspace'))
+const SensorDashboards=lazy(()=>import('./sensor-dashboards'))
+const Toolbox=lazy(()=>import('./toolbox'))
 const SensorWorkspace=lazy(()=>import('./sensor-workspace').then(m=>({default:m.SensorWorkspace})))
 const Collection=lazy(()=>import('./collections').then(m=>({default:m.Collection})))
 const Research=lazy(()=>import('./research').then(m=>({default:m.Research})))
@@ -24,11 +28,12 @@ const ProjectVersions=lazy(()=>import('./project-versions').then(m=>({default:m.
 const emptyPortfolio={projects:[],summary:[],members:[]}
 const known=new Set(modules.map(m=>m[0]))
 function readRoute(){
-  const [id,tab='overview']=location.hash.slice(1).split('/')
+  const [id,tab='overview',item='']=location.hash.slice(1).split('/')
   if(!id)return {id:null,tab:'portfolio'}
+  if(id==='werkzeuge')return {id:null,tab:'werkzeuge',opened:tab}
   if(['portfolio','admin','portfolio-calendar','portfolio-tasks'].includes(id))return {id:null,tab:id}
   if(!/^[0-9a-f-]{36}$/.test(id))return {id:null,tab:'portfolio'}
-  return {id,tab:known.has(tab)?tab:'overview'}
+  return {id,tab:known.has(tab)?tab:'overview',item:/^[0-9a-f-]{36}$/.test(item)?item:''}
 }
 function navigate(id,tab='overview'){location.hash=id?id+'/'+tab:tab}
 function App(){
@@ -56,9 +61,10 @@ function App(){
   const presentation=learner?configured:{...normalizePresentation(),layout:configured.layout}
   const can=module=>presentation.modules.includes(module)&&(!lite||liteModules.includes(module))
   const allowedRecord=type=>type!=='sensorPreset'&&(!recordModule[type]||can(recordModule[type]))
-  const tab=pid?(data&&!can(requestedTab)?'overview':requestedTab):lite?'portfolio':requestedTab
+  const tab=pid?(data&&!can(requestedTab)?'overview':requestedTab):lite&&requestedTab!=='werkzeuge'?'portfolio':requestedTab
   const close=()=>setModal(null)
   function switchMode(next){
+    if(next!==viewMode&&!canLeave())return
     setViewMode(next)
     localStorage.setItem('jufo-view-mode',next)
     setMobileOpen(false)
@@ -75,7 +81,11 @@ function App(){
     return ()=>clearTimeout(timer)
   },[flash])
   useEffect(()=>{
-    const listener=()=>{
+    const listener=event=>{
+      if(event?.oldURL&&!canLeave()){
+        history.replaceState(null,'',event.oldURL)
+        return
+      }
       if(location.hash.startsWith('#passwort=')){
         setResetToken(location.hash.slice('#passwort='.length))
         history.replaceState(null,'',location.pathname)
@@ -147,6 +157,11 @@ function App(){
       navigate(pid,'sensor')
       return
     }
+    if(type==='sensorDashboard'&&record){
+      close()
+      navigate(pid,'sensorDashboard/'+record.id)
+      return
+    }
     if(type==='code'&&record){
       close()
       setCodeFile(record.id)
@@ -198,7 +213,7 @@ function App(){
     : allowedRecord(record.type)
   const unread=data?.activity.filter(a=>a.seq>data.seen&&a.actor!==user?.id&&(!recordById.has(a.target)||readableEntry(recordById.get(a.target))))||[]
   const entries=data?.records.filter(r=>['message','comment'].includes(r.type)&&readableEntry(r)&&r.author!==user?.id&&r.data.body?.toLowerCase().includes('@'+user?.name.toLowerCase()))||[]
-  const label=pid?(data?.project.data.shortTitle||data?.project.data.title||'Projekt'):tab==='admin'?'Administration':'Projekte'
+  const label=pid?(data?.project.data.shortTitle||data?.project.data.title||'Projekt'):tab==='admin'?'Administration':tab==='werkzeuge'?'Werkzeuge':'Projekte'
   const activeModule=modules.find(m=>m[0]===tab)
   const themeButton=<IconButton icon={theme==='light'?Moon:Sun} label={theme==='light'?'Dunkles Design einschalten':'Helles Design einschalten'} onClick={()=>setTheme(theme==='light'?'dark':'light')}/>
   const modeButtons=<div className="view-mode" role="group" aria-label="Ansicht">
@@ -230,14 +245,17 @@ function App(){
     else if(tab==='calendar')content=<CalendarView key={pid+':'+(lite?'lite':presentation.calendarView)} lite={lite} initialView={lite?'list':presentation.calendarView} records={lite?data.records.filter(record=>record.type==='event'||record.type==='task'&&can('tasks')):data.records} edit={edit} patch={patch} create={create} readOnly={data.project.data.archived} notify={notify}/>
     else if(tab==='gantt')content=<Gantt {...shared}/>
     else if(tab==='source')content=<Research key={pid} {...shared} save={save}/>
-    else if(tab==='files')content=<Files {...shared}/>
+    else if(tab==='files')content=<Files {...shared} canSql={can('sql')}/>
     else if(tab==='team')content=<Team {...shared}/>
     else if(tab==='ide')content=<IDE key={pid+':'+codeFile} {...shared} initialFile={codeFile} save={save} remove={remove}/>
     else if(tab==='versions')content=<ProjectVersions key={pid} {...shared}/>
     else if(tab==='dataset')content=<Measurements {...shared}/>
+    else if(tab==='sql')content=<SqlWorkspace key={route.item} {...shared} canDataset={can('dataset')} initialId={route.item}/>
+    else if(tab==='sensorDashboard')content=<SensorDashboards key={route.item} {...shared} save={save} remove={remove} canDataset={can('dataset')} initialId={route.item}/>
     else if(tab==='sensor')content=<SensorWorkspace key={pid} {...shared} save={save} remove={remove} openNotes={record=>setModal({type:'sensor',record})} selected={circuitId} onSelect={setCircuitId}/>
     else content=<Collection key={tab} type={tab} {...shared}/>
-  }else if(admin&&tab==='admin')content=<Admin user={user} notify={notify}/>
+  }else if(tab==='werkzeuge')content=<Toolbox key={user.id} user={user} opened={route.opened} projects={portfolio?.projects||[]} lite={lite} onProject={navigate}/>
+  else if(admin&&tab==='admin')content=<Admin user={user} notify={notify}/>
   else if(!portfolio)content=<Spinner/>
   else if(teacher&&tab==='portfolio-calendar')content=<CalendarView records={portfolio.summary} projects={portfolio.projects} edit={openPortfolioItem} readOnly/>
   else if(teacher&&tab==='portfolio-tasks'){
@@ -248,9 +266,9 @@ function App(){
   return <div data-view-mode={viewMode} data-classroom={data?configured.profile:undefined} data-tool={currentTool?.module} className={'shell '+(collapsed?'collapsed':'')+(mobileOpen?' mobile-open':'')}>
     {mobileOpen&&<button className="backdrop-button" onClick={()=>setMobileOpen(false)} aria-label="Navigation schließen"/>}
     <aside className="sidebar"><div className="side-brand"><Brand/><IconButton icon={X} label="Navigation schließen" className="icon-btn mobile-close" onClick={()=>setMobileOpen(false)}/></div>
-      <nav aria-label="Workspace"><button className={'nav-item '+(!pid&&tab!=='admin'?'current':'')} onClick={()=>navigate(null,'portfolio')} title="Meine Projekte"><LayoutGrid size={18}/><span>Meine Projekte</span></button>{admin&&!lite&&<button className={'nav-item '+(tab==='admin'?'current':'')} onClick={()=>navigate(null,'admin')} title="Administration"><Settings size={18}/><span>Administration</span></button>}</nav>
+      <nav aria-label="Workspace"><button className={'nav-item '+(!pid&&tab!=='admin'&&tab!=='werkzeuge'?'current':'')} onClick={()=>navigate(null,'portfolio')} title="Meine Projekte"><LayoutGrid size={18}/><span>Meine Projekte</span></button><button className={'nav-item '+(tab==='werkzeuge'?'current':'')} onClick={()=>navigate(null,'werkzeuge')} title="Wissenschaftliche Werkzeuge" aria-current={tab==='werkzeuge'?'page':undefined}><Wrench size={18}/><span>Werkzeuge</span></button>{admin&&!lite&&<button className={'nav-item '+(tab==='admin'?'current':'')} onClick={()=>navigate(null,'admin')} title="Administration"><Settings size={18}/><span>Administration</span></button>}</nav>
       {pid&&<><div className="side-divider"/><div className="project-switch"><button title={label} onClick={()=>navigate(null,'portfolio')}><span className="project-icon"><FlaskConical size={17}/></span><span className="project-switch-text"><b>{label}</b><small>{data?.project.data.demo?'Beispielprojekt':'Forschungsprojekt'}</small></span><ChevronDown size={14}/></button></div>
-        <nav className="module-nav" aria-label="Projektmodule">{modules.filter(([id])=>can(id)).map(([id,name])=><button className={'nav-item '+(id===tab?'current':'')} key={id} title={name} aria-current={id===tab?'page':undefined} onClick={()=>go(id)}><ModuleIcon module={id} size={17}/><span>{name}</span></button>)}</nav></>}
+        <ProjectNavigation can={can} go={go} tab={tab}/></>}
       <div className="side-bottom"><button className="account-control" onClick={()=>setModal({type:'account'})} title="Mein Konto"><Avatar name={user.name}/><span><b>{user.name}</b><small>{roleNames[user.role]}</small></span><ChevronDown size={14}/></button></div>
     </aside>
     <div className="work-area">{toolbar}<main className="main" key={pid||'portfolio'}>{data&&teacher&&(!lite||preview)&&<div className="classroom-tools actions">

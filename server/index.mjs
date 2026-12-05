@@ -17,6 +17,7 @@ import { normalizePresentation } from './presentation.mjs'
 import { captureWorkspace } from './checkpoint-content.mjs'
 import { validCodePath } from './code-path.mjs'
 import { sensorTemplate } from './sensor-templates.mjs'
+import { cleanDashboard } from './sensor-dashboard.mjs'
 import { cleanCircuit } from './circuit-schema.mjs'
 import { cleanSensorPreset,standardParts,studentCircuitAllowed } from './sensor-catalog.mjs'
 import { gitUpload } from './project-git.mjs'
@@ -27,9 +28,9 @@ const derive = promisify(scrypt)
 const secure = process.env.SECURE_COOKIES !== '0'
 const unoCompiler=process.env.JUFO_UNO_COMPILER_URL
 const sessionLifetime = 7 * 86400_000
-const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','sensorPreset','code','folder','file','onenote','report','comment','message'])
+const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','sensorPreset','sensorDashboard','code','folder','file','onenote','report','comment','message'])
 const templateTypes = new Set(['phase','task','milestone','report'])
-const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
+const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',sensorDashboard:'Sensor-Dashboard',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
 const bad=(status,message)=>{throw Object.assign(new Error(message),{status})}
 const string=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
 const hash=value=>createHash('sha256').update(value).digest('hex')
@@ -288,6 +289,7 @@ function copyRecords(records, add, {structureOnly=true}={}) {
     for(const block of data.blocks||[]) if(block.file)block.file=ids.get(block.file)||''
     if(item.type==='task'&&structureOnly) Object.assign(data,{status:'open',progress:0,checklist:(data.checklist||[]).map(x=>({...x,done:false}))})
     if(item.type==='milestone'&&structureOnly) data.done=false
+    if(item.type==='sensorDashboard')data.nodes=data.nodes.map(node=>node.dataset?{...node,dataset:ids.get(node.dataset)||''}:node)
     if(item.type==='file')run('INSERT INTO blobs SELECT ?,data FROM blobs WHERE record_id=?',ids.get(item.id),item.id)
     run('UPDATE records SET data=? WHERE id=?',JSON.stringify(data),ids.get(item.id))
   }
@@ -523,6 +525,11 @@ function sanitize(type,d,pid){
     if(typeof d.content!=='string'||d.content.length>240000||d.content.includes('\0'))bad(400,'Code-Dateien dürfen bis zu 240.000 Zeichen enthalten.')
     clean.content=d.content
   }
+  if(type==='sensorDashboard'){
+    try{clean.nodes=cleanDashboard(d.nodes,id=>ref(id,'dataset'))}catch(error){bad(400,error.message)}
+    clean.baud=[9600,19200,38400,57600,115200,230400,460800].includes(d.baud)?d.baud:115200
+    clean.links=[...new Set(clean.nodes.filter(node=>node.dataset).map(node=>node.dataset))]
+  }
   if(type==='sensorPreset'){
     try{clean.part=cleanSensorPreset({...d.part,name:title})}catch(error){bad(400,error.message)}
   }
@@ -719,7 +726,7 @@ function writeRecord(record,project,user,version,input){
   orderedReferences(project.id,record.id,data,record.type)
   if(record.type==='code')checkCodePath(project.id,data.title,record.id)
   if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
-  if(['journal','report','dataset','experiment','sensor','code'].includes(record.type)){
+  if(['journal','report','dataset','experiment','sensor','sensorDashboard','code'].includes(record.type)){
     const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
     run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
   }
@@ -730,11 +737,12 @@ function writeRecord(record,project,user,version,input){
 app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
   writable(project)
-  if(!['experiment','dataset','sensor','code'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
+  if(!['experiment','dataset','sensor','sensorDashboard','code'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
   const revision=unpack(get('SELECT data FROM revisions WHERE record_id=? AND version=?',record.id,Number(body.revision)))
   if(!revision)bad(404,'Version nicht gefunden.')
   const data={...revision.data,links:revision.data.links?.filter(id=>get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,id))||[]}
   if(data.program&&!get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,data.program))data.program=''
+  if(record.type==='sensorDashboard')data.nodes=data.nodes.map(node=>node.dataset&&!data.links.includes(node.dataset)?{...node,dataset:''}:node)
   transaction(()=>writeRecord(record,project,user,body.version,data))
   res.json({})
 })
@@ -745,12 +753,16 @@ app.delete('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>
   if(record.type==='sensorPreset'&&user.role==='student')bad(403,'Nur betreuende Lehrkräfte können Sensorvorlagen löschen.')
   transaction(()=>{
     if(Number(req.body?.version)!==record.version) bad(409,'Eintrag wurde zwischenzeitlich geändert.')
-    const siblings=all('SELECT id,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
+    const siblings=all('SELECT id,type,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
     if(record.type==='folder'&&siblings.some(x=>x.data.folder===record.id)) bad(409,'Leere den Ordner vor dem Löschen.')
     for(const item of siblings){
       const data=item.data
       if(data.target===record.id){run('DELETE FROM records WHERE id=?',item.id);continue}
       let changed=false
+      if(item.type==='sensorDashboard'&&data.nodes.some(node=>node.dataset===record.id)){
+        data.nodes=data.nodes.map(node=>node.dataset===record.id?{...node,dataset:''}:node)
+        changed=true
+      }
       for(const key of ['links','dependencies']) if(data[key]?.includes(record.id)) {data[key]=data[key].filter(id=>id!==record.id);changed=true}
       for(const key of ['milestone','phase','program']) if(data[key]===record.id){data[key]='';changed=true}
       for(const block of data.blocks||[]) if(block.file===record.id){block.file='';changed=true}
@@ -788,6 +800,11 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   else if(magic.startsWith('4749463837')||magic.startsWith('4749463839')) mime='image/gif'
   else if(magic.startsWith('52494646')&&magic.endsWith('57454250')) mime='image/webp'
   else if(magic.startsWith('255044462d')) mime='application/pdf'
+  else if(isSQLite(bytes)){
+    if(bytes.length>2*1024*1024)bad(413,'Die SQLite-Datei überschreitet das Größenlimit.')
+    checkSqliteQuota(req.project.id)
+    mime=sqliteMime
+  }
   const asSource=req.body.source==='1'
   if(asSource&&mime!=='application/pdf') bad(400,'Wähle eine gültige PDF-Datei.')
   Object.assign(data,{size:bytes.length,mime})
@@ -802,6 +819,49 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
     return entry
   })
   res.status(201).json(record)
+})
+const sqliteMime='application/vnd.sqlite3'
+function isSQLite(bytes){
+  return bytes.length>=512&&bytes.subarray(0,16).equals(Buffer.from('SQLite format 3\0'))
+}
+function checkSqliteQuota(projectId){
+  const count=get("SELECT COUNT(*) AS n FROM records WHERE project_id=? AND type='file' AND json_extract(data,'$.mime')=?",projectId,sqliteMime).n
+  if(count>=15)bad(409,'Das Projekt kann bis zu 15 SQL-Datenbanken enthalten.')
+}
+function uploadSQLite(req,res,next){
+  writable(req.project)
+  multer({storage:multer.memoryStorage(),limits:{fileSize:2*1024*1024,files:1,fields:1}}).single('file')(req,res,next)
+}
+function sqliteUpload(req){
+  if(!req.file||!isSQLite(req.file.buffer))bad(400,'Wähle eine gültige SQLite-Datei.')
+  const filename=string(req.file.originalname,120).replace(/[\\/]/g,'_')
+  if(!filename)bad(400,'Gib der Datenbank einen Dateinamen.')
+  return {bytes:req.file.buffer,data:{title:/\.(?:sqlite3?|db)$/i.test(filename)?filename:filename+'.sqlite',folder:'',mime:sqliteMime,size:req.file.size}}
+}
+app.post('/api/projects/:pid/sql-databases',projectRoute,uploadSQLite,(req,res)=>{
+  const {bytes,data}=sqliteUpload(req)
+  const record=transaction(()=>{
+    checkSqliteQuota(req.project.id)
+    const file=insertRecord(req.project.id,'file',data,req.user.id)
+    run('INSERT INTO blobs VALUES(?,?)',file.id,bytes)
+    note(req.project.id,req.user.id,'Datenbank angelegt',data.title,file.id)
+    return file
+  })
+  res.status(201).json(record)
+})
+app.put('/api/projects/:pid/sql-databases/:id',projectRoute,uploadSQLite,recordRoute,(req,res)=>{
+  const {record,project,user}=req
+  if(record.type!=='file'||record.data.mime!==sqliteMime)bad(404,'Datenbank nicht gefunden.')
+  const {bytes,data}=sqliteUpload(req)
+  if(Number(req.body.version)!==record.version)bad(409,'Die Datenbank wurde bereits von jemand anderem geändert. Lade deinen Arbeitsstand herunter und öffne dann die aktuelle Projektversion.')
+  const next={...record,data:{...record.data,...data,folder:record.data.folder},version:record.version+1,updated:now()}
+  transaction(()=>{
+    if(!run('UPDATE records SET data=?,version=?,updated=? WHERE id=? AND version=?',JSON.stringify(next.data),next.version,next.updated,record.id,record.version).changes)
+      bad(409,'Die Datenbank wurde zwischenzeitlich geändert.')
+    run('UPDATE blobs SET data=? WHERE record_id=?',bytes,record.id)
+    note(project.id,user.id,'Datenbank gespeichert',data.title,record.id)
+  })
+  res.json(next)
 })
 app.get('/api/projects/:pid/files/:id',projectRoute,recordRoute,(req,res)=>{
   if(req.record.type!=='file') bad(404,'Datei nicht gefunden.')
@@ -914,7 +974,11 @@ app.get('/api/admin/backup/:name',admin,(req,res)=>{
 app.use('/api',(req,res)=>res.status(404).json({error:'Schnittstelle nicht gefunden.'}))
 const client=resolve('dist')
 if(existsSync(client)){
-  app.use(express.static(client))
+  app.use(express.static(client,{setHeaders(res,path){
+    if(/[/\\]sql-worker-[\w-]+\.js$/.test(path)){
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+    }
+  }}))
   app.get(/.*/,(req,res)=>res.sendFile(join(client,'index.html')))
 }
 app.use((err,req,res,next)=>{
