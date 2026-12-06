@@ -1,5 +1,6 @@
 import { MeasurementField } from './measurement-fields'
 import React,{useState} from 'react'
+import { ProjectPhaseCards } from './project-phases'
 import { ArrowRight, BookOpen, Check, ChartNoAxesCombined, ListTodo, Plus } from 'lucide-react'
 import { Empty, Field, Heading, Modal, ModuleIcon, NewButton, Panel, TaskCheck, inOrder, isDone, pretty, today, useAsync } from './shared'
 
@@ -19,6 +20,7 @@ export function LiteHome({view,user,can,go,edit,patch}){
   const title=project.data.shortTitle||project.data.title
   return <div className="lite-home">
     <Heading title={title}/>
+    <ProjectPhaseCards can={can} go={go}/>
     {modules.length?<div className="lite-shortcuts" aria-label="Schnellerfassung">{modules.map(tool=>
       <section className="lite-shortcut" key={tool.id}>
         <button type="button" className="lite-tool-link text-button" onClick={()=>go(tool.id)}>

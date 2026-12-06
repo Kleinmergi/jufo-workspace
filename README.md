@@ -99,3 +99,40 @@ Microsoft Graph unterstützt OneNote mit delegierten Berechtigungen eines angeme
 ## Abhängigkeiten und Lizenzen
 
 Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten verwenden MIT (u. a. React, Express, Chart.js, Multer und KaTeX), ISC (Lucide), MPL-2.0 (ical.js, unverändert), Apache-2.0 (PDF.js) und OFL-1.1 (Inter). Busboy und Streamsearch liefern MIT-Lizenztexte in ihren Paketen. Alle eingesetzten Funktionen sind lokal verfügbar und setzen keinen kostenpflichtigen Cloud-Dienst voraus. Die Lizenztexte, Paketversionen und Links zu den konkreten Quellpaketen sind unter `public/third-party-licenses.txt` gesammelt. Im laufenden Workspace sind sie unter `/third-party-licenses.txt` abrufbar.
+
+## Wissenschaftliche Werkzeuge und Projektphasen
+
+Die Projektübersicht und die Seitenleiste ordnen Module nach **Projektplanung**, **Durchführung** und **Auswertung**. Das Menü **Werkzeuge** ist projektübergreifend in Full und Lite erreichbar. Der Katalog enthält 129 Einträge in zwölf Fachbereichen mit Aufgabensuche, Zugangsfilter und lokal gemerkten Favoriten. Die Karten öffnen Herstellerseiten, Webanwendungen und Quellcode, sofern hinterlegt. Bildanalyse und Brownsche Partikelsimulation laufen direkt im Workspace und exportieren CSV. Fachrecherche: [EPFL-Bildanalyse-Katalog](https://github.com/EPFL-Center-for-Imaging/awesome-scientific-image-analysis), [ImageJ Software Index](https://imagej.github.io/software/), [LAMMPS-Ökosystem](https://www.lammps.org/ecosystem/othercodes/) und die auf den Karten verlinkten offiziellen Angebote.
+
+### SQLite im Projekt
+
+In **Auswertung → SQL-Datenbanken** eine Datenbank anlegen oder eine SQLite-Datei aus dem Projekt öffnen. Die Tabellenoberfläche legt Tabellen und Zeilen an. Bei vorhandenem Primärschlüssel können geeignete Zeilen auch bearbeitet oder gelöscht werden. Der SQL-Editor führt unter anderem JOINs, Aggregationen sowie CREATE, INSERT, UPDATE und DELETE aus. Mehrere Anweisungen werden zusammen verarbeitet, im Editor ist das Ergebnis der letzten Anweisung mit Ergebnisspalten sichtbar.
+
+Mit **Im Projekt speichern** wird die Arbeitskopie als gemeinsam nutzbare SQLite-Datei unter **Dateien** abgelegt. Dort kann sie wie andere Projektdateien verknüpft und heruntergeladen werden. Bei einer zwischenzeitlichen Änderung im Team lässt sich der lokale Stand separat herunterladen. SQL wird von [sql.js](https://sql.js.org/) in einem Browser-Worker ausgeführt. Pro Projekt sind bis zu 15 Datenbanken mit je 2 MB vorgesehen. Die Ergebnisvorschau umfasst maximal 200 Zeilen. Sichtbare Ergebniszeilen können als CSV exportiert oder als Projekt-Messreihe übernommen werden.
+
+### Sensor-Dashboards
+
+In **Durchführung → Sensor-Dashboards** ein Dashboard anlegen. Es enthält ein Testsignal, einen gleitenden Mittelwert, eine Wertanzeige und ein Diagramm. Im Designer Knoten verschieben und per Ausgang/Eingang verbinden. Alternativ lässt sich die Quelle im Feld **Eingang verbinden** auswählen. Im Dashboard-Modus werden Werte und Kurven live angezeigt. Ausgänge lassen sich als CSV oder als Projekt-Messreihe speichern.
+
+- **Projekt-Messreihe** liest eine Spalte aus einer vorhandenen Messreihe. Die x-Achse zeigt die Messungsnummer.
+- **USB-Serial** liest auf einem Rechner über einen kompatiblen Browser (z. B. Chrome oder Edge). Die Seite muss per HTTPS oder auf localhost erreichbar sein. Beispiel für zwei Werte pro Zeile: `21.8;56.2\n`. Baudrate und Spalten des Knotens müssen zur Firmware passen. Die x-Achse zeigt seit Verbindungsbeginn verstrichene Sekunden.
+- **USB-Befehl** sendet erst beim Klick den eingestellten Text, optional mit Zeilenumbruch. Den Befehl muss die Firmware des verbundenen Geräts unterstützen.
+- Das Dashboard verarbeitet pro Datenquelle bis zu 1.000 der jüngsten Messpunkte. Beim Speichern des Dashboards wird die Schaltung der Knoten gespeichert. Messwerte können separat als Messreihe gesichert werden.
+
+Die Klassenansicht steuert, welche Projektmodule im Schülerkonto erscheinen. Bei individuell konfigurierten Projekten können **SQL-Datenbanken** und **Sensor-Dashboards** in **Klassenansicht** aktiviert werden.
+
+### Simulationslabor und freier JavaScript-Editor
+
+Öffne **Werkzeuge → Simulationslabor** oder den Link unter **Durchführung** im Projekt. Wähle ein Fach über die Karten, per Wischgeste oder mit den Pfeiltasten-Schaltflächen. Füge Bausteine im Formular hinzu oder editiere die `objects`-Liste im Szenen-Code (JSON). **Start** spielt die Simulation ab. Über den Zeitregler steuerst du einzelne Zustände an. Der CSV-Export enthält die vollständige Messreihe.
+
+- **Physik** verwendet [Matter.js](https://brm.io/matter-js/docs/) für bewegliche Bälle, Klötze, Rampen und Fäden.
+- **Astronomie** verwendet [Astronomy Engine](https://github.com/cosinekitty/astronomy) für heliozentrische Planetenpositionen. Die Umlaufbahnen sind auf die Ekliptik projiziert.
+- **Biologie und Chemie** verwenden ODEX für ein Lotka–Volterra-Modell und gekoppelte Umwandlungen erster Ordnung.
+
+Die Schaltfläche **Freier JavaScript-Editor** öffnet die Vorlagen mit vollständig editierbarem Modellcode.
+
+- Sechs Startpunkte stehen zur Verfügung: nichtlineares Pendel, Diffusion, Euler-Schrittweite, Monte-Carlo-Messunsicherheit, Kalibrierung mit eigenen CSV-Messdaten und ein offenes Modellgerüst.
+- Der vollständige JavaScript-Code ist editierbar. **Rechnen** führt ihn in einem isolierten Browser-Worker aus. Formeln, Algorithmen und Einheiten lassen sich ändern. Die Berechnung braucht keinen Netzwerkzugriff.
+- [ODEX](https://github.com/littleredcomputer/odex-js) steht als `ode.Solver` bereit, [Simple Statistics](https://simple-statistics.github.io/docs/) als `stats` und [seedrandom](https://github.com/davidbau/seedrandom) als `seedrandom(seed)`. Eingelesene Tabellen stehen über `csv.headers` und `csv.rows` bereit. Mit `chart`, `table` und `log` erzeugt der eigene Code Ausgaben.
+- Merke einen Lauf, ändere eine Modellgröße und rechne erneut. Diagramme mit passenden Achsen und Titel werden überlagert, Tabellen bleiben separat sichtbar.
+- Diagramm- und Tabellendaten lassen sich als CSV herunterladen. Das JSON-Laufprotokoll enthält den tatsächlich ausgeführten Code, Eingabedaten und Ergebnisse einschließlich eines gemerkten Vergleichslaufs. Es kann in den Projektdateien abgelegt werden. Entwürfe im Editor speichert der Browser je Benutzer und Vorlage auf dem Gerät.

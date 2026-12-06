@@ -6,13 +6,13 @@ import { api, Field, Modal, ModuleIcon, moduleArtwork, modules, useAsync } from 
 export const projectPresentation=project=>normalizePresentation(project.data.presentation,project.data.demo?'research':'advanced')
 export const recordModule={
   task:'tasks',event:'calendar',phase:'gantt',milestone:'gantt',journal:'journal',source:'source',
-  experiment:'experiment',dataset:'dataset',sensor:'sensor',code:'ide',file:'files',folder:'files',message:'team',onenote:'onenote',report:'report'
+  experiment:'experiment',dataset:'dataset',sensor:'sensor',sensorDashboard:'sensorDashboard',code:'ide',file:'files',folder:'files',message:'team',onenote:'onenote',report:'report'
 }
 const summaries={
   tasks:'Seht, was als Nächstes zu tun ist.',calendar:'Behaltet eure Termine im Blick.',gantt:'Plant eure nächsten Schritte.',
   journal:'Haltet fest, was ihr beobachtet.',source:'Sammelt, was ihr herausfindet.',experiment:'Plant und dokumentiert Versuche.',
   dataset:'Tragt Messwerte ein und wertet sie aus.',files:'Sammelt Bilder und Dokumente.',team:'Findet eure Gruppe und Nachrichten.',
-  onenote:'Öffnet euer gemeinsames Notizbuch.',report:'Schreibt euren Forschungsbericht.'
+  onenote:'Öffnet euer gemeinsames Notizbuch.',report:'Schreibt euren Forschungsbericht.', sql:'Verwaltet Daten in Tabellen und fragt sie mit SQL ab.', sensorDashboard:'Verbindet Datenquellen, Verarbeitung und Anzeigen.'
 }
 export function ModuleTiles({visible,layout,go}){
   const selected=modules.filter(([id])=>visible.includes(id)&&(layout!=='illustrated'||id!=='overview'))
