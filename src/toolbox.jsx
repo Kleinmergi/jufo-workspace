@@ -6,10 +6,11 @@ import { liteModules } from './lite'
 import { categories, modes, nativeTools, startingPoints, tools } from './tool-catalog'
 import './toolbox.css'
 
+const SceneLab=lazy(()=>import('./scene-lab'))
 const SimulationStudio=lazy(()=>import('./simulation-studio'))
 const ParticleLab=lazy(()=>import('./particle-lab'))
 const ImageLab=lazy(()=>import('./image-lab'))
-const toolViews={partikel:ParticleLab,bildanalyse:ImageLab,simulation:SimulationStudio}
+const toolViews={partikel:ParticleLab,bildanalyse:ImageLab,simulation:SceneLab,'simulation-code':SimulationStudio}
 const modeActions={web:'Öffnen',app:'App / Download',code:'Dokumentation'}
 const normalize=value=>value.toLowerCase().replace(/ß/g,'ss').normalize('NFD').replace(/\p{Diacritic}/gu,'')
 const orderedTools=[...tools].sort((a,b)=>(a.mode==='native'?-1:0)-(b.mode==='native'?-1:0)||a.name.localeCompare(b.name,'de'))
@@ -23,7 +24,7 @@ function readFavorites(key){
 }
 
 function ToolCard({tool,favorite,toggle,chooseProject}){
-  const Icon=tool.id==='partikel'?Atom:tool.id==='bildanalyse'?Image:tool.id==='simulation'?FlaskConical:null
+  const Icon=tool.id==='partikel'?Atom:tool.id==='bildanalyse'?Image:['simulation','simulation-code'].includes(tool.id)?FlaskConical:null
   return <article className={'panel toolbox-card'+(tool.mode==='native'?' toolbox-native':'')}>
     <div className="toolbox-card-top">
       <span className="toolbox-mode">{modes[tool.mode]}</span>

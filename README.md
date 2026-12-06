@@ -102,7 +102,7 @@ Die produktiven Pakete sind im Lockfile fixiert. Die direkten Abhängigkeiten ve
 
 ## Wissenschaftliche Werkzeuge und Projektphasen
 
-Die Projektübersicht und die Seitenleiste ordnen Module nach **Projektplanung**, **Durchführung** und **Auswertung**. Das Menü **Werkzeuge** ist projektübergreifend in Full und Lite erreichbar. Der Katalog enthält 128 Einträge in zwölf Fachbereichen mit Aufgabensuche, Zugangsfilter und lokal gemerkten Favoriten. Die Karten öffnen Herstellerseiten, Webanwendungen und Quellcode, sofern hinterlegt. Bildanalyse und Brownsche Partikelsimulation laufen direkt im Workspace und exportieren CSV. Fachrecherche: [EPFL-Bildanalyse-Katalog](https://github.com/EPFL-Center-for-Imaging/awesome-scientific-image-analysis), [ImageJ Software Index](https://imagej.github.io/software/), [LAMMPS-Ökosystem](https://www.lammps.org/ecosystem/othercodes/) und die auf den Karten verlinkten offiziellen Angebote.
+Die Projektübersicht und die Seitenleiste ordnen Module nach **Projektplanung**, **Durchführung** und **Auswertung**. Das Menü **Werkzeuge** ist projektübergreifend in Full und Lite erreichbar. Der Katalog enthält 129 Einträge in zwölf Fachbereichen mit Aufgabensuche, Zugangsfilter und lokal gemerkten Favoriten. Die Karten öffnen Herstellerseiten, Webanwendungen und Quellcode, sofern hinterlegt. Bildanalyse und Brownsche Partikelsimulation laufen direkt im Workspace und exportieren CSV. Fachrecherche: [EPFL-Bildanalyse-Katalog](https://github.com/EPFL-Center-for-Imaging/awesome-scientific-image-analysis), [ImageJ Software Index](https://imagej.github.io/software/), [LAMMPS-Ökosystem](https://www.lammps.org/ecosystem/othercodes/) und die auf den Karten verlinkten offiziellen Angebote.
 
 ### SQLite im Projekt
 
@@ -121,9 +121,15 @@ In **Durchführung → Sensor-Dashboards** ein Dashboard anlegen. Es enthält ei
 
 Die Klassenansicht steuert, welche Projektmodule im Schülerkonto erscheinen. Bei individuell konfigurierten Projekten können **SQL-Datenbanken** und **Sensor-Dashboards** in **Klassenansicht** aktiviert werden.
 
-### Simulationslabor für eigene Modelle
+### Simulationslabor und freier JavaScript-Editor
 
-Öffne **Werkzeuge → Simulationslabor** oder den Link unter **Durchführung** im Projekt. Die Karten lassen sich wischen oder mit den Pfeiltasten-Schaltflächen wechseln. Jede Vorlage verbindet eine Forschungsfrage mit einer gezielten Änderung und einem Prüfkriterium.
+Öffne **Werkzeuge → Simulationslabor** oder den Link unter **Durchführung** im Projekt. Wähle ein Fach über die Karten, per Wischgeste oder mit den Pfeiltasten-Schaltflächen. Füge Bausteine im Formular hinzu oder editiere die `objects`-Liste im Szenen-Code (JSON). **Start** spielt die Simulation ab. Über den Zeitregler steuerst du einzelne Zustände an. Der CSV-Export enthält die vollständige Messreihe.
+
+- **Physik** verwendet [Matter.js](https://brm.io/matter-js/docs/) für bewegliche Bälle, Klötze, Rampen und Fäden.
+- **Astronomie** verwendet [Astronomy Engine](https://github.com/cosinekitty/astronomy) für heliozentrische Planetenpositionen. Die Umlaufbahnen sind auf die Ekliptik projiziert.
+- **Biologie und Chemie** verwenden ODEX für ein Lotka–Volterra-Modell und gekoppelte Umwandlungen erster Ordnung.
+
+Die Schaltfläche **Freier JavaScript-Editor** öffnet die Vorlagen mit vollständig editierbarem Modellcode.
 
 - Sechs Startpunkte stehen zur Verfügung: nichtlineares Pendel, Diffusion, Euler-Schrittweite, Monte-Carlo-Messunsicherheit, Kalibrierung mit eigenen CSV-Messdaten und ein offenes Modellgerüst.
 - Der vollständige JavaScript-Code ist editierbar. **Rechnen** führt ihn in einem isolierten Browser-Worker aus. Formeln, Algorithmen und Einheiten lassen sich ändern. Die Berechnung braucht keinen Netzwerkzugriff.
