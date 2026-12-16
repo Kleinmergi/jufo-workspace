@@ -11,6 +11,7 @@ import ICAL from 'ical.js'
 import { get, all, run, transaction, now, unpack, insertRecord, note, backupList, backupPath, saveBackup, storageSize } from './database.mjs'
 import { defaultColumns, seedStructure } from './seed.mjs'
 import { fieldKinds, measurementIssue, numeric } from './measurement-schema.mjs'
+import { exportPlan, preparePlan } from './planning-transfer.mjs'
 import { parseSourceLinks } from './source-links.mjs'
 
 import { normalizePresentation } from './presentation.mjs'
@@ -439,7 +440,7 @@ app.post('/api/projects/:pid/seen',projectRoute,(req,res)=>{
   res.json({})
 })
 
-function sanitize(type,d,pid){
+function sanitize(type,d,pid,context){
   if(!d||typeof d!=='object'||Array.isArray(d)) bad(400,'Ungültiger Inhalt.')
   const title=string(d.title,240)
   if(!title) bad(400,'Ein Titel ist erforderlich.')
@@ -472,21 +473,22 @@ function sanitize(type,d,pid){
   }
   function ref(value,kind){
     if(!value) return ''
-    const record=get('SELECT type FROM records WHERE id=? AND project_id=?',string(value,64),pid)
+    const record=context?context.lookup(value):get('SELECT type FROM records WHERE id=? AND project_id=?',string(value,64),pid)
     if(!record||kind&&record.type!==kind) bad(400,'Eine Verknüpfung ist in diesem Projekt nicht verfügbar.')
     return value
   }
   if(d.links) clean.links=Array.from(new Set(d.links)).slice(0,80).map(id=>ref(id)).filter(Boolean)
   if(type==='task'){
-    const columns=unpack(get('SELECT data FROM projects WHERE id=?',pid)).data.columns
+    const columns=context?.columns??unpack(get('SELECT data FROM projects WHERE id=?',pid)).data.columns
     clean.status=columns.some(c=>c.id===clean.status)?clean.status:'open'
     clean.progress=clean.status==='done'?100:Math.min(99,Math.max(0,Number(d.progress)||0))
     clean.checklist=Array.isArray(d.checklist)?d.checklist.slice(0,100).map(x=>({text:string(x.text,300),done:!!x.done})).filter(x=>x.text):[]
     clean.dependencies=Array.isArray(d.dependencies)?Array.from(new Set(d.dependencies)).slice(0,50).map(id=>ref(id,'task')).filter(Boolean):[]
-    clean.assignees=Array.isArray(d.assignees)?Array.from(new Set(d.assignees)).slice(0,40).filter(id=>get('SELECT 1 FROM members WHERE project_id=? AND user_id=?',pid,string(id,64))):[]
+    clean.assignees=Array.isArray(d.assignees)?Array.from(new Set(d.assignees)).slice(0,40).filter(id=>context?context.memberIds.has(id):get('SELECT 1 FROM members WHERE project_id=? AND user_id=?',pid,string(id,64))):[]
     clean.milestone=ref(d.milestone,'milestone')
   }
   if(['task','milestone'].includes(type)) clean.phase=ref(d.phase,'phase')
+  if(type==='milestone')clean.done=d.done===true
   if(['journal','report'].includes(type)){
     clean.blocks=Array.isArray(d.blocks)?d.blocks.slice(0,100).map(x=>({type:string(x.type,40),text:string(x.text,20000),file:x.file?ref(x.file,'file'):''})):[]
     clean.position=Math.max(0,Math.min(999,Number(d.position)||0))
@@ -553,7 +555,7 @@ function sanitize(type,d,pid){
   }
   return clean
 }
-function orderedReferences(pid,id,data,type){
+function orderedReferences(pid,id,data,type,lookup=next=>unpack(get('SELECT data FROM records WHERE project_id=? AND id=?',pid,next))){
   const field=type==='task'?'dependencies':type==='folder'?'folder':null
   if(!field) return
   const seen=new Set(), pending=[data[field]].flat().filter(Boolean)
@@ -562,10 +564,44 @@ function orderedReferences(pid,id,data,type){
     if(next===id) bad(400,type==='task'?'Diese Aufgabenabhängigkeit erzeugt einen Kreis.':'Dieser Ordner liegt bereits im Zielordner.')
     if(seen.has(next)) continue
     seen.add(next)
-    const record=unpack(get('SELECT data FROM records WHERE project_id=? AND id=?',pid,next))
+    const record=lookup(next)
     if(record) pending.push(...[record.data[field]].flat().filter(Boolean))
   }
 }
+function planningContext(project){
+  const records=all('SELECT id,type,version,data FROM records WHERE project_id=? ORDER BY created,id',project.id).map(unpack)
+  const members=all('SELECT u.id,u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY u.username',project.id)
+  return {project,records,members,sanitize,checkDependencies:orderedReferences}
+}
+app.get('/api/projects/:pid/planning-transfer',teacher,projectRoute,(req,res)=>{
+  const {project,records,members}=planningContext(req.project)
+  res.json(exportPlan(project,records,members))
+})
+app.post('/api/projects/:pid/planning-transfer/preview',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  res.json(preparePlan(req.body,planningContext(req.project)).preview)
+})
+app.post('/api/projects/:pid/planning-transfer',teacher,projectRoute,(req,res)=>{
+  const {id:pid}=req.project
+  const result=transaction(()=>{
+    const project=projectAccess(pid,req.user)
+    writable(project)
+    const {updates,columns,preview}=preparePlan(req.body?.plan,planningContext(project))
+    if(req.body?.token!==preview.token)bad(409,'Die Planung hat sich geändert. Prüfe die Vorschau erneut.')
+    if(preview.addedColumns.length)run('UPDATE projects SET data=?,version=version+1,updated=? WHERE id=?',
+      JSON.stringify({...project.data,columns}),now(),pid)
+    for(const entry of updates){
+      if(entry.status==='same')continue
+      const time=now(), data=JSON.stringify(entry.data)
+      if(entry.status==='add')run('INSERT INTO records VALUES(?,?,?,?,1,?,?,?)',entry.id,pid,entry.type,data,time,time,req.user.id)
+      else run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND project_id=?',data,time,entry.id,pid)
+      note(pid,req.user.id,entry.status==='add'?'importiert':'per Import aktualisiert',labels[entry.type]+' · '+entry.data.title,entry.id)
+    }
+    if(preview.addedColumns.length)note(pid,req.user.id,'importiert','Kanban-Spalten ergänzt')
+    return preview.counts
+  })
+  res.json(result)
+})
 app.post('/api/projects/:pid/sources/import',teacher,projectRoute,(req,res)=>{
   const {project,user}=req
   writable(project)

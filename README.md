@@ -80,6 +80,14 @@ Den mitgelieferten Sketch findest du unter [examples/Unolicht/Unolicht.ino](exam
 
 Archivierte Projekte bleiben lesbar und können von der Betreuung wieder aktiviert werden. Ein Projektexport oder Tagebuchexport ist auf insgesamt 150 MB an Anhängen begrenzt. Dateien lassen sich auch einzeln laden. Das Diagramm wird aus der aktuellen Tabellenansicht berechnet. Diagrammeinstellungen gelten für die aktuelle Editor-Sitzung.
 
+### Projektplanung importieren und exportieren
+
+Betreuende Lehrkräfte öffnen in Aufgaben, Kalender oder Zeitplan **Planung übertragen**. In der Projektübersicht führt **Projektaktionen** zum selben Dialog.
+
+- **Planung als JSON** lädt Aufgaben, Meilensteine, Projektphasen, Kalendereinträge und Kanban-Spalten herunter. Fristen, Checklisten, Wiederholungen und Verknüpfungen innerhalb der Planung werden mit übertragen.
+- **JSON-Datei öffnen** oder JSON einfügen, danach **Vorschau prüfen**. Die Vorschau zeigt neue, geänderte und identische Einträge. Beim Übernehmen bleiben Einträge außerhalb des Imports bestehen. Zuständigkeiten werden bei übereinstimmenden Benutzernamen im Zielprojekt übernommen.
+- **Entwurf speichern** hält den eingegebenen Text in diesem Browser verfügbar. Die **Beispieldatei** und die **Kopiervorlage für ChatGPT** zeigen das Format für eigene Planungen. Bei Überarbeitungen `planId` und Eintrags-IDs beibehalten, damit Duplikate vermieden werden.
+
 ## OneNote und Microsoft 365
 
 Unter **OneNote → OneNote-Link** kann die Gruppe in OneNote erzeugte Freigabelinks zu einem Notizbuch, Abschnitt oder einer Seite speichern. Aufgaben und Experimente können diese Einträge referenzieren und direkt öffnen. Die Zugriffsrechte werden weiterhin in Microsoft 365 verwaltet.

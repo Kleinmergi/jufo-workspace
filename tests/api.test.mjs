@@ -83,6 +83,71 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.equal(presentation.layout,'list')
     const phase=initial.records.find(r=>r.type==='phase')
     const record=(type,data)=>student(p+'/records',{method:'POST',status:201,body:{type,data}})
+    {
+      const {id:sourceId}=await teacher('/projects',{method:'POST',status:201,body:{title:'Importquelle'}})
+      const source='/projects/'+sourceId
+      const sourceInvite=await teacher(source+'/invites',{method:'POST',body:{role:'student'}})
+      await student('/join',{method:'POST',body:{code:sourceInvite.code}})
+      const transfer=source+'/planning-transfer'
+      const send=(path,body,status=200)=>teacher(path,{method:'POST',body,status})
+      const plan={
+        format:'jufo-plan',version:1,planId:'wasserfilter',columns:[{id:'peer-review',label:'Prüfen'}],
+        records:[
+          {id:'messung',type:'task',data:{title:'Filter testen',start:'2027-01-11',end:'2027-01-12',status:'peer-review',phase:'testphase',milestone:'fertig',dependencies:['aufbau'],assignees:['test-student','fehlendes-konto'],checklist:[{text:'Dreimal messen',done:true}]}},
+          {id:'aufbau',type:'task',data:{title:'Messaufbau vorbereiten'}},
+          {id:'testphase',type:'phase',data:{title:'Versuche'}},
+          {id:'fertig',type:'milestone',data:{title:'Messreihe abgeschlossen',date:'2027-01-12',phase:'testphase',done:true}},
+          {id:'termin',type:'event',data:{title:'Besprechung',date:'2027-01-13',time:'15:30',rrule:'FREQ=WEEKLY;COUNT=3',reminder:'15',links:['messung']}}
+        ]
+      }
+      await student(transfer,{status:403})
+      await student(transfer+'/preview',{method:'POST',body:plan,status:403})
+      await outsider(transfer,{status:404})
+      const invalid=structuredClone(plan)
+      invalid.records[1].data.dependencies=['messung']
+      assert.match((await send(transfer+'/preview',invalid,400)).error,/Kreis/)
+      invalid.records[1].data.dependencies=['nicht-im-plan']
+      assert.match((await send(transfer+'/preview',invalid,400)).error,/fehlt/)
+      const preview=await send(transfer+'/preview',plan)
+      assert.deepEqual(preview.counts,{add:5,update:0,same:0})
+      assert.deepEqual(preview.missingAssignees,['fehlendes-konto'])
+      assert.deepEqual(preview.addedColumns,plan.columns)
+      assert.equal((await teacher(source)).records.some(item=>item.data.title==='Filter testen'),false)
+      await send(transfer,{plan,token:'invalid'},409)
+      assert.deepEqual(await send(transfer,{plan,token:preview.token}),preview.counts)
+      assert.deepEqual((await send(transfer+'/preview',plan)).counts,{add:0,update:0,same:5})
+      const exported=await teacher(transfer)
+      const exportedEntry=title=>exported.records.find(row=>row.data.title===title)
+      const task=exportedEntry('Filter testen')
+      const event=exportedEntry('Besprechung')
+      assert.deepEqual(task.data.assignees,['test-student'])
+      assert.deepEqual(task.data.dependencies,[exportedEntry('Messaufbau vorbereiten').id])
+      assert.equal(task.data.milestone,exportedEntry('Messreihe abgeschlossen').id)
+      assert.equal(exportedEntry('Messreihe abgeschlossen').data.done,true)
+      assert.equal(task.data.status,'peer-review')
+      assert.deepEqual(event.data.links,[task.id])
+      assert.equal(event.data.rrule,'FREQ=WEEKLY;COUNT=3')
+      assert.equal(event.data.reminder,'15')
+      const {id:targetId}=await teacher('/projects',{method:'POST',status:201,body:{title:'Importziel'}})
+      const target='/projects/'+targetId+'/planning-transfer'
+      const cross=await send(target+'/preview',exported)
+      assert.equal(cross.counts.add,exported.records.length)
+      await send(target,{plan:exported,token:cross.token})
+      const crossExport=await teacher(target)
+      const crossTask=crossExport.records.find(row=>row.data.title==='Filter testen')
+      assert.notEqual(crossTask.id,task.id)
+      assert.deepEqual(crossTask.data.assignees,[])
+      assert.equal(crossTask.data.phase,crossExport.records.find(row=>row.data.title==='Versuche').id)
+      assert.deepEqual(crossExport.records.find(row=>row.data.title==='Besprechung').data.links,[crossTask.id])
+      assert.equal((await send(target+'/preview',crossExport)).counts.same,crossExport.records.length)
+      const changed=structuredClone(plan)
+      changed.records[0].data.title='Filter erneut testen'
+      const changedPreview=await send(transfer+'/preview',changed)
+      assert.deepEqual(changedPreview.counts,{add:0,update:1,same:4})
+      await send(transfer,{plan:changed,token:changedPreview.token})
+      await send(transfer,{plan:changed,token:changedPreview.token},409)
+      assert.equal((await teacher(transfer)).records.find(row=>row.data.title==='Filter erneut testen').id,task.id)
+    }
     const sqlitePath=join(folder,'test.db')
     const localDb=new DatabaseSync(sqlitePath)
     localDb.exec('CREATE TABLE messungen(wert REAL); INSERT INTO messungen VALUES (22.5)')

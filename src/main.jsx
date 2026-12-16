@@ -9,6 +9,7 @@ import { LiteDatasetEditor, LiteHome, LiteMeasurements, LiteNotes, LiteTasks, li
 import { ProjectNavigation } from './project-phases'
 import { Dashboard, Portfolio } from './dashboard'
 import { CalendarView, Gantt, Tasks } from './planning'
+import PlanningTransfer from './planning-transfer'
 import { Account, Admin, Auth, Join, ProjectForm, ProjectMenu } from './settings'
 import './style.css'
 
@@ -235,14 +236,15 @@ function App(){
   else if(pid&&!data)content=<Spinner/>
   else if(pid){
     const displayUser=preview?{...user,role:'student'}:user
-    const shared={view:data,user:displayUser,edit,patch,create,upload,refresh,notify,allowedRecord}
+    const transfer=teacher&&!preview&&!lite?()=>setModal({type:'planning-transfer'}):undefined
+    const shared={view:data,user:displayUser,edit,patch,create,upload,refresh,notify,allowedRecord,transfer}
     if(lite&&tab==='overview')content=<LiteHome {...shared} can={can} go={go}/>
     else if(lite&&tab==='tasks')content=<LiteTasks {...shared}/>
     else if(lite&&tab==='dataset')content=<LiteMeasurements {...shared}/>
     else if(lite&&tab==='journal')content=<LiteNotes {...shared}/>
     else if(tab==='overview')content=<Dashboard {...shared} go={go} presentation={presentation} projectMenu={teacher&&!preview?()=>setModal({type:'project-menu'}):null}/>
     else if(tab==='tasks')content=<Tasks key={pid+':'+presentation.taskView} {...shared} go={go} presentation={presentation} columnsEdit={presentation.taskDetail==='guided'||data.project.data.archived?null:()=>setModal({type:'columns'})}/>
-    else if(tab==='calendar')content=<CalendarView key={pid+':'+(lite?'lite':presentation.calendarView)} lite={lite} initialView={lite?'list':presentation.calendarView} records={lite?data.records.filter(record=>record.type==='event'||record.type==='task'&&can('tasks')):data.records} edit={edit} patch={patch} create={create} readOnly={data.project.data.archived} notify={notify}/>
+    else if(tab==='calendar')content=<CalendarView key={pid+':'+(lite?'lite':presentation.calendarView)} lite={lite} initialView={lite?'list':presentation.calendarView} transfer={transfer} records={lite?data.records.filter(record=>record.type==='event'||record.type==='task'&&can('tasks')):data.records} edit={edit} patch={patch} create={create} readOnly={data.project.data.archived} notify={notify}/>
     else if(tab==='gantt')content=<Gantt {...shared}/>
     else if(tab==='source')content=<Research key={pid} {...shared} save={save}/>
     else if(tab==='files')content=<Files {...shared} canSql={can('sql')}/>
@@ -282,7 +284,8 @@ function App(){
     {modal?.type==='join'&&<Join close={close} initialCode={initialCode} complete={finishProject}/>}
     {(modal?.type==='columns'||teacher&&['new-project','edit-project'].includes(modal?.type))&&<ProjectForm key={modal.type} mode={modal.type} close={close} complete={finishProject} project={modal.type==='new-project'?null:data.project}/>}
     {teacher&&modal?.type==='presentation'&&data&&<PresentationSettings key={pid} project={data.project} close={close} complete={sync}/>}
-    {teacher&&modal?.type==='project-menu'&&data&&<ProjectMenu project={data.project} close={close} complete={finishProject} edit={()=>setModal({type:'edit-project'})} notify={notify}/>}
+    {teacher&&modal?.type==='project-menu'&&data&&<ProjectMenu project={data.project} close={close} complete={finishProject} edit={()=>setModal({type:'edit-project'})} transfer={()=>setModal({type:'planning-transfer'})} notify={notify}/>}
+    {teacher&&!preview&&modal?.type==='planning-transfer'&&data&&<PlanningTransfer key={pid} project={data.project} userId={user.id} close={close} refresh={sync} notify={notify}/>}
     {modal?.type==='notifications'&&data&&<Modal title="Benachrichtigungen" close={close}>
       {reminders.length>0&&<div className="message"><b>Deine überfälligen Aufgaben</b>{reminders.map(r=><button className="text-button late" key={r.id} onClick={()=>edit('task',r)}>{r.data.title}</button>)}</div>}
       {entries.length>0&&<div className="message"><b>Erwähnungen</b>{entries.map(r=><button key={r.id} className="text-button" onClick={()=>{const target=data.records.find(x=>x.id===r.data.target);if(target)edit(target.type,target);else {close();go('team')}}}>{r.data.body.slice(0,100)}</button>)}</div>}
@@ -292,7 +295,7 @@ function App(){
     <Suspense fallback={null}>{data&&can('dataset')&&modal?.type==='dataset'&&(lite
       ?<LiteDatasetEditor key={modal.record?.id||'new-dataset'} model={modal} view={data} save={save} close={close}/>
       :<DatasetEditor key={modal.record?.id||'new-dataset'} model={modal} view={data} save={save} remove={remove} close={close} refresh={refresh} user={preview?{...user,role:'student'}:user}/>)}
-    {data&&modal&&allowedRecord(modal.type)&&!['presentation','dataset','account','join','new-project','edit-project','columns','project-menu','notifications'].includes(modal.type)&&<RecordEditor key={modal.type+':' +(modal.record?.id||'new')} model={modal} view={data} user={preview?{...user,role:'student'}:user} save={save} remove={remove} create={create} upload={upload} close={close} openRecord={item=>edit(item.type,item)} allowedRecord={allowedRecord} refresh={refresh} guided={presentation.taskDetail==='guided'} lite={lite}/>}</Suspense>
+    {data&&modal&&allowedRecord(modal.type)&&!['presentation','dataset','account','join','new-project','edit-project','columns','project-menu','planning-transfer','notifications'].includes(modal.type)&&<RecordEditor key={modal.type+':' +(modal.record?.id||'new')} model={modal} view={data} user={preview?{...user,role:'student'}:user} save={save} remove={remove} create={create} upload={upload} close={close} openRecord={item=>edit(item.type,item)} allowedRecord={allowedRecord} refresh={refresh} guided={presentation.taskDetail==='guided'} lite={lite}/>}</Suspense>
   </div>
 }
 createRoot(document.getElementById('root')).render(<App/>)
