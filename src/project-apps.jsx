@@ -2,31 +2,46 @@ import React,{useEffect,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, Modal, Spinner } from './shared'
 
 export default function ProjectApps({projects,user}){
-  const [selected,setSelected]=useState('')
+  const [selected,setSelected]=useState(''), [view,setView]=useState('apps')
+  const teacher=user.role!=='student'
   const project=projects.find(item=>item.id===selected)||projects[0]
   return <>
     <Heading title="Schüler-Apps" subtitle="Entwickelte Apps aus deinen Jugend-forscht-Projekten."/>
     {project?<div className="form">
-      <Field label="Projekt" options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>
-      <AppList key={project.id} project={project} projects={projects} manage={user.role!=='student'&&!project.data.archived}/>
+      {teacher&&<div className="actions" role="group" aria-label="Ansicht">
+        <button type="button" className="btn" aria-pressed={view==='apps'} onClick={()=>setView('apps')}>Nach App</button>
+        <button type="button" className="btn" aria-pressed={view==='projects'} onClick={()=>setView('projects')}>Projektverwaltung</button>
+      </div>}
+      <Field label={teacher&&view==='apps'?'Projekt für neue Uploads':'Projekt'} options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>
+      <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
 }
 
-function AppList({project,projects,manage}){
+function AppList({project,projects,teacher,view}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [preview,setPreview]=useState(null)
   const [busy,setBusy]=useState(false), [error,setError]=useState('')
+  async function load(signal){
+    const sources=teacher?projects:[project]
+    const lists=await Promise.all(sources.map(async source=>
+      (await api('/projects/'+source.id+'/apps',{signal})).map(item=>({...item,source}))))
+    const catalog=new Map()
+    for(const item of lists.flat()){
+      if(item.managed||item.source.id===project.id&&!catalog.has(item.id))catalog.set(item.id,item)
+    }
+    return [...catalog.values()].sort((a,b)=>a.title.localeCompare(b.title,'de'))
+  }
   useEffect(()=>{
     const controller=new AbortController()
-    api(path,{signal:controller.signal}).then(setApps).catch(cause=>{
+    load(controller.signal).then(setApps).catch(cause=>{
       if(!controller.signal.aborted){setApps([]);setError(cause.message)}
     })
     return ()=>controller.abort()
-  },[path])
+  },[path,projects,teacher])
   async function mutate(action){
     setBusy(true);setError('')
-    try{await action();setApps(await api(path));return true}
+    try{await action();setApps(await load());return true}
     catch(cause){setError(cause.message);return false}
     finally{setBusy(false)}
   }
@@ -37,7 +52,7 @@ function AppList({project,projects,manage}){
     if(saved)form.reset()
   }
   return <div className="form">
-    {manage&&<form className="panel form" onSubmit={upload}>
+    {teacher&&view==='apps'&&!project.data.archived&&<form className="panel form" onSubmit={upload}>
       <label className="field"><span>Titel (optional)</span><input name="title" maxLength={160} disabled={busy}/></label>
       <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>
       <div className="actions"><button className="btn primary" disabled={busy}>Als Entwurf hochladen</button></div>
@@ -45,25 +60,30 @@ function AppList({project,projects,manage}){
     {error&&<p className="error" role="alert">{error}</p>}
     {apps===null?<Spinner/>:apps.length===0?<Empty>Für dieses Projekt sind hier noch keine Apps verfügbar.</Empty>:
       <div className="toolbox-grid">{apps.map(item=>{
-        const url='/api'+path+'/'+item.id
-        const update=(visible,browser,share)=>mutate(()=>api(path+'/'+item.id,{method:'PATCH',body:{visible,browser,share}}))
+        const itemPath='/projects/'+item.source.id+'/apps/'+item.id
+        const url='/api'+itemPath
+        const update=(visible,browser,share)=>mutate(()=>api(itemPath,{method:'PATCH',body:{visible,browser,share}}))
+        function projectToggle(target){
+          const home=target.id===item.source.id
+          const enabled=home?!!item.visible:item.shares.includes(target.id)
+          return <Field key={target.id} label={view==='projects'?'Für dieses Projekt freigeben':target.data.title} type="checkbox"
+            value={enabled} disabled={busy||item.source.data.archived||target.data.archived&&!enabled}
+            onChange={value=>home?update(value,!!item.browser):update(!!item.visible,!!item.browser,{projectId:target.id,enabled:value})}/>
+        }
         return <article className="panel toolbox-card" key={item.id}>
           <h3>{item.title}</h3>
-          <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{manage?(item.managed?(item.visible?' · In diesem Projekt freigegeben':' · In diesem Projekt ausgeblendet'):' · Aus anderem Projekt freigegeben'):''}</p>
+          <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{teacher&&!item.managed?' · Für dieses Projekt freigegeben':''}</p>
           <div className="actions">
             {item.browser===1&&<button className="btn primary" onClick={()=>setPreview({title:item.title,url:url+'/preview'})}>Im Browser öffnen</button>}
             <a className="btn" href={url+'/download'}>Herunterladen</a>
           </div>
-          {manage&&item.managed&&<>
-            <Field label="Für Schüler dieses Projekts freigeben" type="checkbox" value={item.visible} disabled={busy} onChange={value=>update(value,!!item.browser)}/>
-            {item.kind==='html'&&<Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy} onChange={value=>update(!!item.visible,value)}/>}
-            {projects.some(target=>target.id!==project.id)&&<details>
-              <summary>Weitere Projekte auswählen</summary>
-              {projects.filter(target=>target.id!==project.id).map(target=><Field key={target.id} label={target.data.title} type="checkbox"
-                value={item.shares.includes(target.id)} disabled={busy||target.data.archived&&!item.shares.includes(target.id)}
-                onChange={enabled=>update(!!item.visible,!!item.browser,{projectId:target.id,enabled})}/>)}
-            </details>}
-          </>}
+          {teacher&&item.managed&&(view==='projects'?projectToggle(project):<>
+            {item.kind==='html'&&<Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy||item.source.data.archived} onChange={value=>update(!!item.visible,value)}/>}
+            <fieldset>
+              <legend>Freigabe für Projekte</legend>
+              {projects.map(projectToggle)}
+            </fieldset>
+          </>)}
         </article>
       })}</div>}
     {preview&&<Modal title={preview.title} wide close={()=>setPreview(null)}>
