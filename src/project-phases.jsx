@@ -5,21 +5,21 @@ import { ModuleIcon, modules } from './shared'
 const phases=[
   {label:'Projektplanung',icon:ListChecks,description:'Fragestellung klären, recherchieren und Aufgaben planen.',modules:['tasks','calendar','gantt','source']},
   {label:'Durchführung',icon:FlaskConical,description:'Versuche durchführen, Sensoren nutzen und Beobachtungen festhalten.',modules:['experiment','journal','sensor','sensorDashboard','ide']},
-  {label:'Auswertung',icon:ChartNoAxesCombined,description:'Messwerte auswerten, Ergebnisse aufbereiten und den Forschungsbericht schreiben.',modules:['dataset','sql','report']}
+  {label:'Auswertung',icon:ChartNoAxesCombined,description:'Messwerte auswerten, Ergebnisse aufbereiten und den Forschungsbericht schreiben.',modules:['dataset','sql','report','schueler-apps']}
 ]
 const shared=['files','team','onenote','versions']
 const labels=new Map(modules.map(([key,label])=>[key,label]))
+labels.set('schueler-apps','Schüler-Apps')
 
 function ModuleLink({id,go,tab}){
   return <button type="button" className={'nav-item '+(id===tab?'current':'')} title={labels.get(id)} aria-current={id===tab?'page':undefined} onClick={()=>go(id)}>
-    <ModuleIcon module={id} size={17}/><span>{labels.get(id)}</span>
+    {id==='schueler-apps'?<CodeXml size={17}/>:<ModuleIcon module={id} size={17}/>}<span>{labels.get(id)}</span>
   </button>
 }
 
 export function ProjectNavigation({can,go,tab}){
   return <nav className="module-nav project-phase-nav" aria-label="Projektmodule">
     <ModuleLink id="overview" go={go} tab={tab}/>
-    <button type="button" className={'nav-item '+(tab==='schueler-apps'?'current':'')} title="Schüler-Apps" aria-current={tab==='schueler-apps'?'page':undefined} onClick={()=>go('schueler-apps')}><CodeXml size={18}/><span>Schüler-Apps</span></button>
     {[...phases,{label:'Projektorganisation',modules:shared}].map(phase=>{
       const visible=phase.modules.filter(can)
       return visible.length>0&&<div className="project-phase-nav-group" key={phase.label} role="group" aria-label={phase.label}>

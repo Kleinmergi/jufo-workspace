@@ -275,8 +275,8 @@ export function Measurements({view,edit}){
   const rows=view.records.filter(r=>r.type==='dataset')
   const input=useRef(), action=useAsync()
   const archived=view.project.data.archived
-  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." actions={<>
-    <a className="btn" href={'#'+view.project.id+'/schueler-apps'}>Projekt-Apps</a>
+  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." />
+    <Panel title="Dateiimport und Messprotokoll" icon={Upload}><div className="actions">
     <button className="btn" type="button" disabled={archived} onClick={()=>edit('dataset',null,{mode:'Protokoll'})}>Messprotokoll</button>
     <button className="btn" type="button" disabled={archived||action.busy} onClick={()=>input.current.click()}><Upload size={16}/> Dateien importieren</button>
     <input ref={input} type="file" aria-label="Messdateien auswählen" accept={measurementFiles} multiple hidden onChange={event=>{
@@ -285,7 +285,7 @@ export function Measurements({view,edit}){
       if(files.length)action.run(async()=>edit('dataset',null,await readMeasurements(files)))
     }}/>
     <NewButton disabled={archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>
-  </>}/>
+    </div></Panel>
     {action.error&&<p className="error" role="alert">{action.error}</p>}
     {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button></div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder importiere CSV, TSV, tabellarisches TXT, JSON oder FITS.</Empty>}
   </>
