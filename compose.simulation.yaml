@@ -1,0 +1,28 @@
+services:
+  workspace:
+    environment:
+      JUFO_UNO_COMPILER_URL: http://uno-compiler:8040/compile
+    networks:
+      - default
+      - simulation
+  uno-compiler:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.uno
+    restart: unless-stopped
+    init: true
+    networks:
+      - simulation
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    pids_limit: 64
+    cpus: 1
+networks:
+  simulation:
+    internal: true
