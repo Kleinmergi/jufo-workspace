@@ -151,7 +151,8 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     {
       const path=p+'/apps'
       const form=new FormData()
-      const html='<h1>Schüler-App</h1><script>document.title="Test"</script>'
+      const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
+      const html='<h1>Schüler-App</h1><script>document.title="Test"</script><img src="data:image/png;base64,'+png+'">'
       form.set('file',new Blob([html],{type:'text/html'}),'versuch.html')
       await student(path,{method:'POST',body:form,status:403})
       const {id:appId}=await teacher(path,{method:'POST',body:form,status:201})
@@ -159,10 +160,15 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
       assert.deepEqual(await student(path),[])
       await student(link+'/download',{status:404})
       await student(link+'/preview',{status:404})
+      await student(link+'/thumbnail',{status:404})
       await student(link,{method:'PATCH',body:{visible:true,browser:true},status:403})
       await outsider(link+'/download',{status:404})
       await teacher(link,{method:'PATCH',body:{visible:true,browser:true}})
       assert.equal((await student(path))[0].id,appId)
+      assert.equal((await student(path))[0].has_thumbnail,1)
+      const thumbnail=await student(link+'/thumbnail',{raw:true})
+      assert.match(thumbnail.headers.get('content-type'),/^image\/png/)
+      assert.deepEqual(Buffer.from(await thumbnail.arrayBuffer()),Buffer.from(png,'base64'))
       const preview=await student(link+'/preview',{raw:true})
       assert.match(preview.headers.get('content-security-policy'),/^sandbox allow-scripts;/)
       assert.equal(await preview.text(),html)

@@ -72,6 +72,8 @@ CREATE TABLE project_app_shares (
   PRIMARY KEY(app_id,project_id)
 );
 CREATE INDEX project_app_shares_project ON project_app_shares(project_id);
+`, `
+ALTER TABLE project_apps ADD COLUMN thumbnail TEXT;
 `]
 export const get=(sql,...args)=>db.prepare(sql).get(...args)
 export const all=(sql,...args)=>db.prepare(sql).all(...args)

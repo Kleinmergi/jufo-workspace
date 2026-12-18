@@ -827,13 +827,13 @@ function upload(req,res,next){
   multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:3}}).single('file')(req,res,next)
 }
 const projectApps='/api/projects/:pid/apps'
-const appMetadata='id,title,filename,kind,visible,browser,length(bytes) AS size'
+const appMetadata='id,title,filename,kind,visible,browser,length(bytes) AS size,thumbnail IS NOT NULL AS has_thumbnail'
 const appAccess=`((project_id=? AND (? OR visible=1)) OR EXISTS (
   SELECT 1 FROM project_app_shares s WHERE s.app_id=project_apps.id AND s.project_id=?
 ))`
-function visibleApp(req,includeBytes=false){
+function visibleApp(req,extra=''){
   const pid=req.project.id
-  const item=get('SELECT '+appMetadata+(includeBytes?',bytes':'')+' FROM project_apps WHERE id=? AND '+appAccess,
+  const item=get('SELECT '+appMetadata+extra+' FROM project_apps WHERE id=? AND '+appAccess,
     req.params.appId,pid,req.user.role==='student'?0:1,pid)
   if(!item)bad(404,'App nicht gefunden.')
   return item
@@ -848,6 +848,18 @@ app.get(projectApps,projectRoute,(req,res)=>{
       JOIN members m ON m.project_id=s.project_id WHERE s.app_id=? AND m.user_id=?`,item.id,req.user.id).map(row=>row.project_id)}:{})
   })))
 })
+const thumbnailSignatures={png:'89504e470d0a1a0a',jpeg:'ffd8ff',gif:'47494638',webp:'52494646'}
+function embeddedThumbnail(html){
+  const images=html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(["'])(data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+))\1/gi)
+  for(const [, ,source,type,data] of images){
+    if(data.length>350000)continue
+    const bytes=Buffer.from(data,'base64')
+    const kind=type.toLowerCase(), signature=thumbnailSignatures[kind]
+    if(bytes.subarray(0,8).toString('hex').startsWith(signature)&&
+      (kind!=='webp'||bytes.subarray(8,12).toString()==='WEBP'))return source
+  }
+  return null
+}
 app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   if(!req.file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
   const filename=string(req.file.originalname,240)
@@ -856,8 +868,9 @@ app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
   const title=string(req.body.title,160)||filename
   const id=randomUUID()
-  run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes) VALUES(?,?,?,?,?,?,?)',
-    id,req.project.id,title,filename,kind,kind==='html'?1:0,bytes)
+  const thumbnail=kind==='html'?embeddedThumbnail(bytes.toString('utf8')):null
+  run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes,thumbnail) VALUES(?,?,?,?,?,?,?,?)',
+    id,req.project.id,title,filename,kind,kind==='html'?1:0,bytes,thumbnail)
   res.status(201).json({id})
 })
 app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
@@ -879,12 +892,18 @@ app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
   })
   res.json({ok:true})
 })
+app.get(projectApps+'/:appId/thumbnail',projectRoute,(req,res)=>{
+  const item=visibleApp(req,',thumbnail')
+  if(!item.thumbnail)bad(404,'Kein Vorschaubild vorhanden.')
+  const [header,data]=item.thumbnail.split(',',2)
+  res.type(header.slice(5,header.indexOf(';'))).send(Buffer.from(data,'base64'))
+})
 app.get(projectApps+'/:appId/download',projectRoute,(req,res)=>{
-  const item=visibleApp(req,true)
+  const item=visibleApp(req,',bytes')
   res.attachment(item.filename).type('application/octet-stream').send(Buffer.from(item.bytes))
 })
 app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
-  const item=visibleApp(req,true)
+  const item=visibleApp(req,',bytes')
   if(item.kind!=='html'||!item.browser)bad(404,'Die Browseransicht ist nicht verfügbar.')
   res.set('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
   res.set('Referrer-Policy','no-referrer')

@@ -44,3 +44,14 @@
 @media (max-width: 880px) { .lab-columns { grid-template-columns: minmax(0,1fr); } }
 
 .project-app-preview{width:100%;height:65dvh;border:1px solid var(--frame);border-radius:8px;background:white}
+
+.project-tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:14px}
+.project-tool-tile{padding:0;overflow:hidden}
+.project-tool-open{display:block;width:100%;border:0;background:transparent;color:inherit;text-align:start;padding:0;font:inherit;cursor:pointer;text-decoration:none}
+.project-tool-open:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.project-tool-thumbnail{position:relative;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;color:hsl(var(--tool-hue) 65% 84%);background:linear-gradient(145deg,hsl(var(--tool-hue) 32% 31%),hsl(var(--tool-hue) 32% 17%))}
+.project-tool-thumbnail img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.project-tool-format{position:absolute;inset:auto 10px 10px auto;background:#17212b;color:#fff;border-radius:6px;padding:3px 7px;font-size:.7rem;font-weight:650}
+.project-tool-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;overflow-wrap:anywhere}
+.project-tool-caption svg{flex:none}
+.project-tool-download{margin:0 12px 12px}

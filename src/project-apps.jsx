@@ -1,5 +1,5 @@
 import './toolbox.css'
-import { Wrench } from 'lucide-react'
+import { Archive, ArrowUpRight, Download, Wrench } from 'lucide-react'
 import React,{useEffect,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, Modal, Spinner } from './shared'
 
@@ -19,6 +19,22 @@ export default function ProjectApps({projects,user,fixedProject,back}){
       <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
+}
+
+function ToolTile({item,url,open}){
+  const [imageFailed,setImageFailed]=useState(false)
+  const Icon=item.kind==='zip'?Archive:Wrench
+  const hue=Array.from(item.title).reduce((value,letter)=>(value*31+letter.codePointAt(0))%360,0)
+  const visual=<span className="project-tool-thumbnail" style={{'--tool-hue':hue}}>
+    {item.has_thumbnail&&!imageFailed?<img src={url+'/thumbnail'} alt="" loading="lazy" onError={()=>setImageFailed(true)}/>:<Icon size={44} aria-hidden="true"/>}
+    <span className="project-tool-format">{item.kind.toUpperCase()}</span>
+  </span>
+  const label=<>{visual}<span className="project-tool-caption"><strong>{item.title}</strong>{item.browser?<ArrowUpRight size={17}/>:<Download size={17}/>}</span></>
+  return <article className="panel project-tool-tile">
+    {item.browser?<button type="button" className="project-tool-open" onClick={open} aria-label={item.title+' im Browser öffnen'}>{label}</button>:
+      <a className="project-tool-open" href={url+'/download'} aria-label={item.title+' herunterladen'}>{label}</a>}
+    {!!item.browser&&<a className="project-tool-download text-button" href={url+'/download'} aria-label={item.title+' herunterladen'}><Download size={15}/> Herunterladen</a>}
+  </article>
 }
 
 function AppList({project,projects,teacher,view}){
@@ -64,9 +80,10 @@ function AppList({project,projects,teacher,view}){
     </form>}
     {error&&<p className="error" role="alert">{error}</p>}
     {apps===null?<Spinner/>:apps.length===0?<Empty>Für dieses Projekt sind hier noch keine Apps verfügbar.</Empty>:
-      <div className="toolbox-grid">{apps.map(item=>{
+      <div className={teacher?'toolbox-grid':'project-tool-grid'}>{apps.map(item=>{
         const itemPath='/projects/'+item.source.id+'/apps/'+item.id
         const url='/api'+itemPath
+        if(!teacher)return <ToolTile key={item.id} item={item} url={url} open={()=>setPreview({title:item.title,url:url+'/preview'})}/>
         const update=(visible,browser,share)=>mutate(()=>api(itemPath,{method:'PATCH',body:{visible,browser,share}}))
         function projectToggle(target){
           const home=target.id===item.source.id
