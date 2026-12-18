@@ -1,5 +1,5 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
-import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle, Cpu, GitBranch, CodeXml, Database, Workflow } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, Check, ChevronRight, ClipboardList, FlaskConical, FolderOpen, GanttChartSquare, LayoutGrid, Link2, ListTodo, NotebookPen, Search, Users, X, Plus, Inbox, LoaderCircle, Cpu, GitBranch, CodeXml, Database, Workflow, Wrench } from 'lucide-react'
 
 export const modules = [
   ['overview','Übersicht',LayoutGrid],['tasks','Aufgaben',ListTodo],['calendar','Kalender',CalendarDays],['gantt','Zeitplan',GanttChartSquare],
@@ -13,7 +13,7 @@ export const moduleArtwork = {
 export const ProjectModuleContext=createContext(null)
 
 export function ModuleIcon({module,size=22}){
-  const Icon=modules.find(([id])=>id===module)?.[2]
+  const Icon=module==='schueler-apps'?Wrench:modules.find(([id])=>id===module)?.[2]
   return Icon?<span className="module-icon" data-module={module} aria-hidden="true"><Icon size={size}/></span>:null
 }
 export const typeNames={task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',sensorDashboard:'Sensor-Dashboard',code:'Code-Datei',project:'Projekt',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Kapitel',message:'Nachricht',comment:'Kommentar'}

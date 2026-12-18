@@ -1,5 +1,5 @@
 import React from 'react'
-import { CodeXml, ArrowRight, ChartNoAxesCombined, FlaskConical, ListChecks } from 'lucide-react'
+import { ArrowRight, ChartNoAxesCombined, FlaskConical, ListChecks } from 'lucide-react'
 import { ModuleIcon, modules } from './shared'
 
 const phases=[
@@ -9,11 +9,11 @@ const phases=[
 ]
 const shared=['files','team','onenote','versions']
 const labels=new Map(modules.map(([key,label])=>[key,label]))
-labels.set('schueler-apps','Schüler-Apps')
+labels.set('schueler-apps','Tools')
 
 function ModuleLink({id,go,tab}){
   return <button type="button" className={'nav-item '+(id===tab?'current':'')} title={labels.get(id)} aria-current={id===tab?'page':undefined} onClick={()=>go(id)}>
-    {id==='schueler-apps'?<CodeXml size={17}/>:<ModuleIcon module={id} size={17}/>}<span>{labels.get(id)}</span>
+    <ModuleIcon module={id} size={17}/><span>{labels.get(id)}</span>
   </button>
 }
 

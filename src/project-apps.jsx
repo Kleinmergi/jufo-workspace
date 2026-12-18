@@ -1,4 +1,5 @@
 import './toolbox.css'
+import { Wrench } from 'lucide-react'
 import React,{useEffect,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, Modal, Spinner } from './shared'
 
@@ -7,7 +8,7 @@ export default function ProjectApps({projects,user,fixedProject,back}){
   const teacher=!fixedProject&&user.role!=='student'
   const project=fixedProject||projects.find(item=>item.id===selected)||projects[0]
   return <>
-    <Heading title="Schüler-Apps" subtitle={fixedProject?.data.title||'Entwickelte Apps aus deinen Jugend-forscht-Projekten.'}
+    <Heading title="Tools" icon={Wrench} subtitle={fixedProject?.data.title||'Entwickelte Apps aus deinen Jugend-forscht-Projekten.'}
       actions={back&&<button type="button" className="btn" onClick={back}>Zur Projektübersicht</button>}/>
     {project?<div className="form">
       {teacher&&<div className="actions" role="group" aria-label="Ansicht">
