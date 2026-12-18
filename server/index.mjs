@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { zipSync, strToU8 } from 'fflate'
@@ -860,6 +861,8 @@ function embeddedThumbnail(html){
   }
   return null
 }
+const validThumbnail=value=>typeof value==='string'&&value.length<=350000&&
+  /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)
 app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   if(!req.file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
   const filename=string(req.file.originalname,240)
@@ -868,7 +871,9 @@ app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
   const title=string(req.body.title,160)||filename
   const id=randomUUID()
-  const thumbnail=kind==='html'?embeddedThumbnail(bytes.toString('utf8')):null
+  const supplied=req.body.thumbnail
+  if(supplied!==undefined&&!validThumbnail(supplied))bad(400,'Das Vorschaubild ist ungültig.')
+  const thumbnail=supplied??(kind==='html'?embeddedThumbnail(bytes.toString('utf8')):null)
   run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes,thumbnail) VALUES(?,?,?,?,?,?,?,?)',
     id,req.project.id,title,filename,kind,kind==='html'?1:0,bytes,thumbnail)
   res.status(201).json({id})
@@ -898,16 +903,41 @@ app.get(projectApps+'/:appId/thumbnail',projectRoute,(req,res)=>{
   const [header,data]=item.thumbnail.split(',',2)
   res.type(header.slice(5,header.indexOf(';'))).send(Buffer.from(data,'base64'))
 })
+app.put(projectApps+'/:appId/thumbnail',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  const thumbnail=req.body?.thumbnail
+  if(!validThumbnail(thumbnail))bad(400,'Das Vorschaubild ist ungültig.')
+  const changed=run("UPDATE project_apps SET thumbnail=? WHERE id=? AND project_id=? AND kind='html'",
+    thumbnail,req.params.appId,req.project.id)
+  if(!changed.changes)bad(404,'App nicht gefunden.')
+  res.json({ok:true})
+})
 app.get(projectApps+'/:appId/download',projectRoute,(req,res)=>{
   const item=visibleApp(req,',bytes')
   res.attachment(item.filename).type('application/octet-stream').send(Buffer.from(item.bytes))
 })
+const thumbnailRenderer=readFileSync(createRequire(import.meta.url).resolve('html-to-image/dist/html-to-image.js'),'utf8')
 app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
+  const capture=req.query.capture==='1'
+  if(capture&&req.user.role==='student')bad(403,'Lehrkraftkonto erforderlich.')
   const item=visibleApp(req,',bytes')
-  if(item.kind!=='html'||!item.browser)bad(404,'Die Browseransicht ist nicht verfügbar.')
+  if(item.kind!=='html'||!item.browser&&!capture)bad(404,'Die Browseransicht ist nicht verfügbar.')
   res.set('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
   res.set('Referrer-Policy','no-referrer')
-  res.type('html').send(Buffer.from(item.bytes))
+  if(!capture)return res.type('html').send(Buffer.from(item.bytes))
+  const script=`<script>${thumbnailRenderer}
+</script><script>
+    setTimeout(async () => {
+      let image = '';
+      try {
+        await Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,300))]);
+        const root = document.documentElement;
+        image = await htmlToImage.toSvg(root,{width:960,height:540,skipFonts:true});
+      } catch (error) { console.warn('Thumbnail:',String(error)); }
+      parent.postMessage({type:'jufo-app-thumbnail',image}, '*');
+    }, 350);
+  </script>`
+  res.type('html').send(Buffer.concat([Buffer.from(item.bytes),Buffer.from(script)]))
 })
 app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   if(!req.file) bad(400,'Wähle eine Datei aus.')

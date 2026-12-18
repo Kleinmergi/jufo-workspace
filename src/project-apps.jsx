@@ -1,4 +1,5 @@
 import './toolbox.css'
+import { captureToolThumbnail, prepareToolThumbnail } from './tool-thumbnail'
 import { Archive, ArrowUpRight, Download, Maximize, Minimize, Wrench, X } from 'lucide-react'
 import React,{useEffect,useRef,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, IconButton, Spinner } from './shared'
@@ -88,7 +89,7 @@ function ToolWindow({tool,focus,changeMode,close,hidden}){
 function AppList({project,projects,teacher,view}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [windows,setWindows]=useState([])
-  const [busy,setBusy]=useState(false), [error,setError]=useState('')
+  const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
   const mainTool=windows.find(tool=>tool.mode==='main')
   function openTool(item,url,mode){
     setWindows(current=>{
@@ -128,10 +129,25 @@ function AppList({project,projects,teacher,view}){
     catch(cause){setError(cause.message);return false}
     finally{setBusy(false)}
   }
+  async function saveThumbnail(itemPath){
+    const thumbnail=await captureToolThumbnail('/api'+itemPath+'/preview')
+    if(!thumbnail){setNotice('Diese App konnte nicht als Bild gerendert werden. Das vorhandene Titelbild bleibt sichtbar.');return}
+    await api(itemPath+'/thumbnail',{method:'PUT',body:{thumbnail}})
+  }
   async function upload(event){
     event.preventDefault()
     const form=event.currentTarget
-    const saved=await mutate(()=>api(path,{method:'POST',body:new FormData(form)}))
+    const body=new FormData(form)
+    setNotice('')
+    const saved=await mutate(async()=>{
+      const own=body.get('ownThumbnail')
+      body.delete('ownThumbnail')
+      if(own?.size)body.set('thumbnail',await prepareToolThumbnail(own))
+      const {id}=await api(path,{method:'POST',body})
+      if(!own?.size&&/\.html?$/i.test(body.get('file').name)){
+        try{await saveThumbnail(path+'/'+id)}catch{setNotice('Die App wurde hochgeladen. Ihr Vorschaubild konnte nicht gespeichert werden.')}
+      }
+    })
     if(saved)form.reset()
   }
   return <div className="form">
@@ -139,9 +155,11 @@ function AppList({project,projects,teacher,view}){
     {teacher&&view==='apps'&&!project.data.archived&&<form className="panel form" onSubmit={upload}>
       <label className="field"><span>Titel (optional)</span><input name="title" maxLength={160} disabled={busy}/></label>
       <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>
+      <label className="field"><span>Eigenes Vorschaubild (optional)</span><input name="ownThumbnail" type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}/></label>
       <div className="actions"><button className="btn primary" disabled={busy}>Als Entwurf hochladen</button></div>
     </form>}
     {error&&<p className="error" role="alert">{error}</p>}
+    {notice&&<p role="status">{notice}</p>}
     {apps===null?<Spinner/>:apps.length===0?<Empty>Für dieses Projekt sind hier noch keine Apps verfügbar.</Empty>:
       <div className={teacher?'toolbox-grid':'project-tool-grid'}>{apps.map(item=>{
         const itemPath='/projects/'+item.source.id+'/apps/'+item.id
@@ -163,7 +181,10 @@ function AppList({project,projects,teacher,view}){
             <a className="btn" href={url+'/download'}>Herunterladen</a>
           </div>
           {teacher&&item.managed&&(view==='projects'?projectToggle(project):<>
-            {item.kind==='html'&&<Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy||item.source.data.archived} onChange={value=>update(!!item.visible,value)}/>}
+            {item.kind==='html'&&<>
+              <Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy||item.source.data.archived} onChange={value=>update(!!item.visible,value)}/>
+              <button type="button" className="btn" disabled={busy||item.source.data.archived} onClick={()=>{setNotice('');mutate(()=>saveThumbnail(itemPath))}}>Vorschaubild neu erstellen</button>
+            </>}
             <fieldset>
               <legend>Freigabe für Projekte</legend>
               {projects.map(projectToggle)}

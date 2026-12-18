@@ -18,6 +18,7 @@
     "express-rate-limit": "^8.7.5",
     "fflate": "^0.8.3",
     "helmet": "^8.3.0",
+    "html-to-image": "1.11.13",
     "ical.js": "^2.2.1",
     "multer": "^2.5.0"
   },

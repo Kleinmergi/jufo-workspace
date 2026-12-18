@@ -67,3 +67,5 @@
 @media(max-width:600px){
   .project-tool-window-floating{right:12px;top:calc(76px + var(--tool-offset));height:min(520px,calc(100dvh - 185px))}
 }
+
+.project-tool-capture{position:fixed;left:-10000px;top:0;width:960px;height:540px;border:0;pointer-events:none}
