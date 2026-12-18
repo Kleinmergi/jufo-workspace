@@ -1,7 +1,7 @@
 import './toolbox.css'
-import { Archive, ArrowUpRight, Download, Wrench } from 'lucide-react'
-import React,{useEffect,useState} from 'react'
-import { api, Empty, Field, fileSize, Heading, Modal, Spinner } from './shared'
+import { Archive, ArrowUpRight, Download, Maximize, Minimize, Wrench, X } from 'lucide-react'
+import React,{useEffect,useRef,useState} from 'react'
+import { api, Empty, Field, fileSize, Heading, IconButton, Spinner } from './shared'
 
 export default function ProjectApps({projects,user,fixedProject,back}){
   const [selected,setSelected]=useState(''), [view,setView]=useState('apps')
@@ -31,16 +31,78 @@ function ToolTile({item,url,open}){
   </span>
   const label=<>{visual}<span className="project-tool-caption"><strong>{item.title}</strong>{item.browser?<ArrowUpRight size={17}/>:<Download size={17}/>}</span></>
   return <article className="panel project-tool-tile">
-    {item.browser?<button type="button" className="project-tool-open" onClick={open} aria-label={item.title+' im Browser öffnen'}>{label}</button>:
+    {item.browser?<button type="button" className="project-tool-open" onClick={()=>open('floating')} aria-label={item.title+' im Browser öffnen'}>{label}</button>:
       <a className="project-tool-open" href={url+'/download'} aria-label={item.title+' herunterladen'}>{label}</a>}
-    {!!item.browser&&<a className="project-tool-download text-button" href={url+'/download'} aria-label={item.title+' herunterladen'}><Download size={15}/> Herunterladen</a>}
+    {!!item.browser&&<div className="project-tool-actions actions">
+      <OpenOptions url={url+'/preview'} open={open}/>
+      <a className="text-button" href={url+'/download'} aria-label={item.title+' herunterladen'}><Download size={15}/> Herunterladen</a>
+    </div>}
   </article>
+}
+
+function OpenOptions({url,open}){
+  return <details className="project-tool-options">
+    <summary>Öffnen als</summary>
+    <div className="actions">
+      <button type="button" className="btn" onClick={()=>open('floating')}>Fenster</button>
+      <button type="button" className="btn" onClick={()=>open('main')}>Arbeitsbereich</button>
+      <a className="btn" target="_blank" rel="noopener noreferrer" href={url}>Neuer Tab <ArrowUpRight size={14}/></a>
+    </div>
+  </details>
+}
+
+function ToolWindow({tool,focus,changeMode,close,hidden}){
+  const element=useRef(),drag=useRef(null)
+  const [offset,setOffset]=useState(null)
+  const main=tool.mode==='main'
+  function startDrag(event){
+    if(main||event.button!==0||event.target.closest('button,a'))return
+    const box=element.current.getBoundingClientRect()
+    drag.current={id:event.pointerId,x:event.clientX-box.left,y:event.clientY-box.top}
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  function moveDrag(event){
+    if(drag.current?.id!==event.pointerId)return
+    const box=element.current.getBoundingClientRect()
+    setOffset({
+      left:Math.max(0,Math.min(window.innerWidth-box.width,event.clientX-drag.current.x)),
+      top:Math.max(0,Math.min(window.innerHeight-box.height,event.clientY-drag.current.y))
+    })
+  }
+  return <section ref={element} aria-label={tool.title} hidden={hidden}
+    className={'project-tool-window '+(main?'project-tool-window-main':'project-tool-window-floating')}
+    style={main?undefined:{'--tool-offset':tool.offset+'px',...offset,zIndex:tool.front?8:7}} onPointerDown={focus}>
+    <div className="project-tool-window-bar" onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={()=>{drag.current=null}}>
+      <strong>{tool.title}</strong>
+      <div className="actions">
+        <IconButton icon={main?Minimize:Maximize} label={main?'Als Fenster anzeigen':'Im Arbeitsbereich maximieren'}
+          onClick={()=>changeMode(main?'floating':'main')}/>
+        <a className="icon-btn" href={tool.url} target="_blank" rel="noopener noreferrer" aria-label="In neuem Tab öffnen" title="In neuem Tab öffnen"><ArrowUpRight size={18}/></a>
+        <IconButton icon={X} label="Tool schließen" onClick={close}/>
+      </div>
+    </div>
+    <iframe title={tool.title} src={tool.url} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+  </section>
 }
 
 function AppList({project,projects,teacher,view}){
   const path='/projects/'+project.id+'/apps'
-  const [apps,setApps]=useState(null), [preview,setPreview]=useState(null)
+  const [apps,setApps]=useState(null), [windows,setWindows]=useState([])
   const [busy,setBusy]=useState(false), [error,setError]=useState('')
+  const mainTool=windows.find(tool=>tool.mode==='main')
+  function openTool(item,url,mode){
+    setWindows(current=>{
+      const existing=current.find(tool=>tool.id===item.id)
+      const next={id:item.id,title:item.title,url,mode,offset:existing?.offset??(current.length%5)*24,front:true}
+      return current.map(tool=>tool.id===item.id?next:{
+        ...tool,front:false,mode:mode==='main'&&tool.mode==='main'?'floating':tool.mode
+      }).concat(existing?[]:[next])
+    })
+  }
+  function focusTool(id){
+    setWindows(current=>current.find(tool=>tool.id===id)?.front?current:
+      current.map(tool=>({...tool,front:tool.id===id})))
+  }
   async function load(signal){
     const sources=teacher?projects:[project]
     const lists=await Promise.all(sources.map(async source=>
@@ -73,6 +135,7 @@ function AppList({project,projects,teacher,view}){
     if(saved)form.reset()
   }
   return <div className="form">
+    <div className="form project-tool-list" hidden={!!mainTool}>
     {teacher&&view==='apps'&&!project.data.archived&&<form className="panel form" onSubmit={upload}>
       <label className="field"><span>Titel (optional)</span><input name="title" maxLength={160} disabled={busy}/></label>
       <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>
@@ -83,7 +146,7 @@ function AppList({project,projects,teacher,view}){
       <div className={teacher?'toolbox-grid':'project-tool-grid'}>{apps.map(item=>{
         const itemPath='/projects/'+item.source.id+'/apps/'+item.id
         const url='/api'+itemPath
-        if(!teacher)return <ToolTile key={item.id} item={item} url={url} open={()=>setPreview({title:item.title,url:url+'/preview'})}/>
+        if(!teacher)return <ToolTile key={item.id} item={item} url={url} open={mode=>openTool(item,url+'/preview',mode)}/>
         const update=(visible,browser,share)=>mutate(()=>api(itemPath,{method:'PATCH',body:{visible,browser,share}}))
         function projectToggle(target){
           const home=target.id===item.source.id
@@ -96,7 +159,7 @@ function AppList({project,projects,teacher,view}){
           <h3>{item.title}</h3>
           <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{teacher&&!item.managed?' · Für dieses Projekt freigegeben':''}</p>
           <div className="actions">
-            {item.browser===1&&<button className="btn primary" onClick={()=>setPreview({title:item.title,url:url+'/preview'})}>Im Browser öffnen</button>}
+            {item.browser===1&&<OpenOptions url={url+'/preview'} open={mode=>openTool(item,url+'/preview',mode)}/>}
             <a className="btn" href={url+'/download'}>Herunterladen</a>
           </div>
           {teacher&&item.managed&&(view==='projects'?projectToggle(project):<>
@@ -108,8 +171,9 @@ function AppList({project,projects,teacher,view}){
           </>)}
         </article>
       })}</div>}
-    {preview&&<Modal title={preview.title} wide close={()=>setPreview(null)}>
-      <iframe className="project-app-preview" title={preview.title} src={preview.url} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
-    </Modal>}
+    </div>
+    {windows.map(tool=><ToolWindow key={tool.id} tool={tool} hidden={!!mainTool&&mainTool.id!==tool.id}
+      focus={()=>focusTool(tool.id)} changeMode={mode=>openTool(tool,tool.url,mode)}
+      close={()=>setWindows(current=>current.filter(item=>item.id!==tool.id))}/>)}
   </div>
 }
