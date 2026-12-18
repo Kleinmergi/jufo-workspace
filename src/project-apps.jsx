@@ -1,6 +1,6 @@
 import './toolbox.css'
 import { captureToolThumbnail, prepareToolThumbnail } from './tool-thumbnail'
-import { Archive, ArrowUpRight, Download, Maximize, Minimize, Wrench, X } from 'lucide-react'
+import { Archive, ArrowUpRight, Download, Link, Maximize, Minimize, Wrench, X } from 'lucide-react'
 import React,{useEffect,useRef,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, IconButton, Spinner } from './shared'
 
@@ -24,15 +24,15 @@ export default function ProjectApps({projects,user,fixedProject,back}){
 
 function ToolTile({item,url,open}){
   const [imageFailed,setImageFailed]=useState(false)
-  const Icon=item.kind==='zip'?Archive:Wrench
+  const Icon=item.kind==='zip'?Archive:item.web_url?Link:Wrench
   const hue=Array.from(item.title).reduce((value,letter)=>(value*31+letter.codePointAt(0))%360,0)
   const visual=<span className="project-tool-thumbnail" style={{'--tool-hue':hue}}>
     {item.has_thumbnail&&!imageFailed?<img src={url+'/thumbnail'} alt="" loading="lazy" onError={()=>setImageFailed(true)}/>:<Icon size={44} aria-hidden="true"/>}
     <span className="project-tool-format">{item.kind.toUpperCase()}</span>
   </span>
-  const label=<>{visual}<span className="project-tool-caption"><strong>{item.title}</strong>{item.browser?<ArrowUpRight size={17}/>:<Download size={17}/>}</span></>
+  const label=<>{visual}<span className="project-tool-caption"><strong>{item.title}</strong>{(item.browser||item.web_url)?<ArrowUpRight size={17}/>:<Download size={17}/>}</span></>
   return <article className="panel project-tool-tile">
-    {item.browser?<button type="button" className="project-tool-open" onClick={()=>open('floating')} aria-label={item.title+' im Browser öffnen'}>{label}</button>:
+    {item.web_url?<a className="project-tool-open" href={item.web_url} target="_blank" rel="noopener noreferrer" aria-label={item.title+' in neuem Tab öffnen'}>{label}</a>:item.browser?<button type="button" className="project-tool-open" onClick={()=>open('floating')} aria-label={item.title+' im Browser öffnen'}>{label}</button>:
       <a className="project-tool-open" href={url+'/download'} aria-label={item.title+' herunterladen'}>{label}</a>}
     {!!item.browser&&<div className="project-tool-actions actions">
       <OpenOptions url={url+'/preview'} open={open}/>
@@ -89,6 +89,7 @@ function ToolWindow({tool,focus,changeMode,close,hidden}){
 function AppList({project,projects,teacher,view}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [windows,setWindows]=useState([])
+  const [uploadKind,setUploadKind]=useState('file')
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
   const mainTool=windows.find(tool=>tool.mode==='main')
   function openTool(item,url,mode){
@@ -144,7 +145,7 @@ function AppList({project,projects,teacher,view}){
       body.delete('ownThumbnail')
       if(own?.size)body.set('thumbnail',await prepareToolThumbnail(own))
       const {id}=await api(path,{method:'POST',body})
-      if(!own?.size&&/\.html?$/i.test(body.get('file').name)){
+      if(!own?.size&&/\.html?$/i.test(body.get('file')?.name||'')){
         try{await saveThumbnail(path+'/'+id)}catch{setNotice('Die App wurde hochgeladen. Ihr Vorschaubild konnte nicht gespeichert werden.')}
       }
     })
@@ -154,9 +155,11 @@ function AppList({project,projects,teacher,view}){
     <div className="form project-tool-list" hidden={!!mainTool}>
     {teacher&&view==='apps'&&!project.data.archived&&<form className="panel form" onSubmit={upload}>
       <label className="field"><span>Titel (optional)</span><input name="title" maxLength={160} disabled={busy}/></label>
-      <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>
+      <Field label="Tool-Typ" value={uploadKind} onChange={setUploadKind} options={ [['file','HTML- oder ZIP-Datei'],['link','Weblink']] } disabled={busy}/>
+      {uploadKind==='link'?<label className="field"><span>Webadresse</span><input name="webUrl" type="url" maxLength={2048} required disabled={busy}/></label>:
+      <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>}
       <label className="field"><span>Eigenes Vorschaubild (optional)</span><input name="ownThumbnail" type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}/></label>
-      <div className="actions"><button className="btn primary" disabled={busy}>Als Entwurf hochladen</button></div>
+      <div className="actions"><button className="btn primary" disabled={busy}>{uploadKind==='link'?'Link als Entwurf speichern':'Als Entwurf hochladen'}</button></div>
     </form>}
     {error&&<p className="error" role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
@@ -175,10 +178,10 @@ function AppList({project,projects,teacher,view}){
         }
         return <article className="panel toolbox-card" key={item.id}>
           <h3>{item.title}</h3>
-          <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{teacher&&!item.managed?' · Für dieses Projekt freigegeben':''}</p>
+          <p>{item.web_url?new URL(item.web_url).hostname:item.kind.toUpperCase()+' · '+fileSize(item.size)}{teacher&&!item.managed?' · Für dieses Projekt freigegeben':''}</p>
           <div className="actions">
             {item.browser===1&&<OpenOptions url={url+'/preview'} open={mode=>openTool(item,url+'/preview',mode)}/>}
-            <a className="btn" href={url+'/download'}>Herunterladen</a>
+            {item.web_url?<a className="btn" href={item.web_url} target="_blank" rel="noopener noreferrer">Link öffnen <ArrowUpRight size={14}/></a>:<a className="btn" href={url+'/download'}>Herunterladen</a>}
           </div>
           {teacher&&item.managed&&(view==='projects'?projectToggle(project):<>
             {item.kind==='html'&&<>
