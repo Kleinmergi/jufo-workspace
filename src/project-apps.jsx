@@ -4,7 +4,7 @@ import { Archive, ArrowUpRight, Download, Link, Maximize, Minimize, Wrench, X } 
 import React,{useEffect,useRef,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, IconButton, Spinner } from './shared'
 
-export default function ProjectApps({projects,user,fixedProject,back}){
+export default function ProjectApps({projects,user,fixedProject,back,dataSources=[]}){
   const [selected,setSelected]=useState(''), [view,setView]=useState('apps')
   const teacher=!fixedProject&&user.role!=='student'
   const project=fixedProject||projects.find(item=>item.id===selected)||projects[0]
@@ -17,7 +17,7 @@ export default function ProjectApps({projects,user,fixedProject,back}){
         <button type="button" className="btn" aria-pressed={view==='projects'} onClick={()=>setView('projects')}>Projektverwaltung</button>
       </div>}
       {!fixedProject&&<Field label={teacher&&view==='apps'?'Projekt für neue Uploads':'Projekt'} options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>}
-      <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view}/>
+      <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view} dataSources={dataSources}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
 }
@@ -52,10 +52,43 @@ function OpenOptions({url,open}){
   </details>
 }
 
-function ToolWindow({tool,focus,changeMode,close,hidden}){
+function ToolWindow({tool,focus,changeMode,close,hidden,dataSources,project}){
   const element=useRef(),drag=useRef(null)
   const [offset,setOffset]=useState(null)
   const main=tool.mode==='main'
+  const frame=useRef(),port=useRef()
+  const [nonce]=useState(()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join(''))
+  const [sourceId,setSourceId]=useState(''),[connected,setConnected]=useState(false)
+  const [sending,setSending]=useState(false),[message,setMessage]=useState('')
+  useEffect(()=>{
+    function connect(event){
+      if(event.origin!=='null'||event.source!==frame.current?.contentWindow||
+        event.data?.type!=='jufo:data-ready'||event.data.nonce!==nonce||port.current||!event.ports[0])return
+      port.current=event.ports[0]
+      setConnected(true)
+    }
+    window.addEventListener('message',connect)
+    return ()=>{window.removeEventListener('message',connect);port.current?.close();port.current=null}
+  },[nonce])
+  async function send(){
+    const source=dataSources.find(item=>item.id===sourceId)
+    if(!source||!port.current)return
+    setSending(true);setMessage('')
+    try{
+      const payload={id:source.id,title:source.data.title}
+      if(source.type==='dataset'){
+        port.current.postMessage({...payload,kind:'dataset',columns:source.data.columns,rows:source.data.rows})
+      }else{
+        const response=await fetch('/api/projects/'+project.id+'/files/'+source.id)
+        if(!response.ok)throw new Error('Die Datei konnte nicht geladen werden.')
+        const bytes=await response.arrayBuffer()
+        const kind=source.data.mime==='application/vnd.sqlite3'?'sqlite':'file'
+        port.current?.postMessage({...payload,kind,bytes},[bytes])
+      }
+      setMessage(source.data.title+' wurde übergeben.')
+    }catch(cause){setMessage(cause.message)}
+    finally{setSending(false)}
+  }
   function startDrag(event){
     if(main||event.button!==0||event.target.closest('button,a'))return
     const box=element.current.getBoundingClientRect()
@@ -82,11 +115,19 @@ function ToolWindow({tool,focus,changeMode,close,hidden}){
         <IconButton icon={X} label="Tool schließen" onClick={close}/>
       </div>
     </div>
-    <iframe title={tool.title} src={tool.url} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
+    {!!dataSources.length&&<details className="project-tool-data">
+      <summary>Projektdaten übergeben</summary>
+      <Field label="Datenquelle" value={sourceId} onChange={setSourceId} options={ [['','Auswählen'],...dataSources.map(item=>[
+        item.id,(item.type==='dataset'?'Messreihe':item.data.mime==='application/vnd.sqlite3'?'SQLite':'Rohdatei')+' · '+item.data.title
+      ])] }/>
+      <button type="button" className="btn" disabled={!connected||!sourceId||sending} onClick={send}>An dieses Tool senden</button>
+      {message&&<span role="status"> {message}</span>}
+    </details>}
+    <iframe ref={frame} title={tool.title} src={tool.url+'?data='+nonce} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
   </section>
 }
 
-function AppList({project,projects,teacher,view}){
+function AppList({project,projects,teacher,view,dataSources}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [windows,setWindows]=useState([])
   const [uploadKind,setUploadKind]=useState('file')
@@ -159,6 +200,17 @@ function AppList({project,projects,teacher,view}){
       {uploadKind==='link'?<label className="field"><span>Webadresse</span><input name="webUrl" type="url" maxLength={2048} required disabled={busy}/></label>:
       <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>}
       <label className="field"><span>Eigenes Vorschaubild (optional)</span><input name="ownThumbnail" type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}/></label>
+      <details>
+        <summary>Schnittstelle für eigene HTML-Tools</summary>
+        <p>Registriere im Tool einen Listener für <code>jufo:data</code>. Nutzer wählen im eingebetteten Tool-Fenster eine Datenquelle und senden sie.</p>
+        <pre>{`window.addEventListener('jufo:data', ({ detail }) => {
+  if (detail.kind === 'dataset') {
+    // detail.columns und detail.rows auswerten
+  } else {
+    // detail.bytes enthält die SQLite-Datei oder Rohdatei als ArrayBuffer
+  }
+});`}</pre>
+      </details>
       <div className="actions"><button className="btn primary" disabled={busy}>{uploadKind==='link'?'Link als Entwurf speichern':'Als Entwurf hochladen'}</button></div>
     </form>}
     {error&&<p className="error" role="alert">{error}</p>}
@@ -196,7 +248,7 @@ function AppList({project,projects,teacher,view}){
         </article>
       })}</div>}
     </div>
-    {windows.map(tool=><ToolWindow key={tool.id} tool={tool} hidden={!!mainTool&&mainTool.id!==tool.id}
+    {windows.map(tool=><ToolWindow key={tool.id} tool={tool} dataSources={dataSources} project={project} hidden={!!mainTool&&mainTool.id!==tool.id}
       focus={()=>focusTool(tool.id)} changeMode={mode=>openTool(tool,tool.url,mode)}
       close={()=>setWindows(current=>current.filter(item=>item.id!==tool.id))}/>)}
   </div>

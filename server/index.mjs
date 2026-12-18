@@ -522,6 +522,22 @@ function sanitize(type,d,pid,context){
       })
       return cells
     }):[]
+    if(Object.hasOwn(d,'protocol')){
+      if(!Array.isArray(d.protocol)||d.protocol.length>16)bad(400,'Ein Messprotokoll erlaubt bis zu 16 Blöcke.')
+      const axis=(value,fallback)=>{
+        if(typeof value!=='string'||!/^\d+$/.test(value))return fallback
+        const column=clean.columns[Number(value)]
+        return column&&(!column.kind||column.kind==='number')?String(Number(value)):fallback
+      }
+      clean.protocol=d.protocol.map(block=>{
+        if(!block||!['table','diagram','text'].includes(block.type))bad(400,'Unbekannter Protokollblock.')
+        const base={type:block.type,title:string(block.title,100)}
+        if(block.type==='diagram')return {...base,x:axis(block.x,'index'),y:axis(block.y,'')}
+        const lines=Math.max(1,Math.min(50,Math.trunc(Number(block.lines))|| (block.type==='text'?4:12)))
+        if(block.type==='text')return {...base,lines,hint:string(block.hint,1000),text:string(block.text,6000)}
+        return {...base,lines}
+      })
+    }
   }
   if(type==='code'){
     if(!validCodePath(title))bad(400,'Ungültiger Dateipfad. Nutze Ordnernamen, Buchstaben, Zahlen, Punkt, Unterstrich oder Bindestrich.')
@@ -934,6 +950,17 @@ app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
   if(item.kind!=='html'||!item.browser&&!capture)bad(404,'Die Browseransicht ist nicht verfügbar.')
   res.set('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
   res.set('Referrer-Policy','no-referrer')
+  const nonce=req.query.data
+  if(!capture&&typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce)){
+    const bridge=`<script>
+      if(parent!==window){
+        const channel=new MessageChannel();
+        channel.port1.onmessage=({data})=>window.dispatchEvent(new CustomEvent('jufo:data',{detail:data}));
+        parent.postMessage({type:'jufo:data-ready',nonce:${JSON.stringify(nonce)}},new URL(location.href).origin,[channel.port2]);
+      }
+    </script>`
+    return res.type('html').send(Buffer.concat([Buffer.from(item.bytes),Buffer.from(bridge)]))
+  }
   if(!capture)return res.type('html').send(Buffer.from(item.bytes))
   const script=`<script>${thumbnailRenderer}
 </script><script>

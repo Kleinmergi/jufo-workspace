@@ -361,7 +361,13 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
       {name:'Standort',kind:'text',repeat:true}
     ]
     await student(p+'/records',{method:'POST',status:400,body:{type:'dataset',data:{title:'Ungültig',columns,rows:[['an','Blau','Schulhof']]}}})
-    const typed=await record('dataset',{title:'Vergleichsmessung',columns,rows:[['an','1,5','Schulhof']],links:[experiment.id]})
+    const protocol=[
+      {type:'table',title:'Messwerte',lines:8},
+      {type:'diagram',title:'Helligkeit',x:'index',y:'1'},
+      {type:'text',title:'Beobachtung',lines:4,hint:'Wetter',text:'Bewölkt'}
+    ]
+    const typed=await record('dataset',{title:'Vergleichsmessung',columns,rows:[['an','1,5','Schulhof']],links:[experiment.id],protocol})
+    assert.deepEqual(typed.data.protocol,protocol)
     assert.equal(typed.data.columns[1].uncertainty,'0,1')
     assert.equal(typed.data.columns[2].repeat,true)
     assert.equal(equipment.data.pins[0].to,'GPIO 21')
