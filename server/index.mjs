@@ -761,7 +761,7 @@ function writeRecord(record,project,user,version,input){
   if(record.type==='sensor')checkStudentCircuit(user,project,data,record.data)
   orderedReferences(project.id,record.id,data,record.type)
   if(record.type==='code')checkCodePath(project.id,data.title,record.id)
-  if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
+  if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime,measurement:record.data.measurement})
   if(['journal','report','dataset','experiment','sensor','sensorDashboard','code'].includes(record.type)){
     const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
     run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
@@ -824,7 +824,7 @@ app.get('/api/projects/:pid/records/:id/versions/:version',projectRoute,recordRo
 })
 function upload(req,res,next){
   writable(req.project)
-  multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:2}}).single('file')(req,res,next)
+  multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:3}}).single('file')(req,res,next)
 }
 const projectApps='/api/projects/:pid/apps'
 const appMetadata='id,title,filename,kind,visible,browser,length(bytes) AS size'
@@ -900,14 +900,14 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   else if(magic.startsWith('4749463837')||magic.startsWith('4749463839')) mime='image/gif'
   else if(magic.startsWith('52494646')&&magic.endsWith('57454250')) mime='image/webp'
   else if(magic.startsWith('255044462d')) mime='application/pdf'
-  else if(isSQLite(bytes)){
+  else if(req.body.measurement!=='1'&&isSQLite(bytes)){
     if(bytes.length>2*1024*1024)bad(413,'Die SQLite-Datei überschreitet das Größenlimit.')
     checkSqliteQuota(req.project.id)
     mime=sqliteMime
   }
   const asSource=req.body.source==='1'
   if(asSource&&mime!=='application/pdf') bad(400,'Wähle eine gültige PDF-Datei.')
-  Object.assign(data,{size:bytes.length,mime})
+  Object.assign(data,{size:bytes.length,mime,...(req.body.measurement==='1'?{measurement:true}:{})})
   const record=transaction(()=>{
     const result=insertRecord(req.project.id,'file',data,req.user.id)
     run('INSERT INTO blobs VALUES(?,?)',result.id,bytes)

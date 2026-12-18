@@ -193,9 +193,10 @@ function App(){
     catch(e){notify(e.message,true);if(e.status===409)await refresh().catch(onError)}
   }
   async function remove(record){await api(path+'/records/'+record.id,{method:'DELETE',body:{version:record.version}});await sync()}
-  async function upload(file,folder,{source}={}){
+  async function upload(file,folder,{source,measurement}={}){
     const body=new FormData();body.append('folder',folder);body.append('file',file)
     if(source)body.append('source','1')
+    if(measurement)body.append('measurement','1')
     const r=await api(path+'/files',{method:'POST',body})
     await refresh()
     return r

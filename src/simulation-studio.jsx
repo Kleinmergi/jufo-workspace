@@ -100,7 +100,7 @@ function useSimulation(){
   return {frame,frameKey,ready,busy,error,run,start,stop,clear}
 }
 
-function CodeEditor({value,onChange}){
+export function CodeEditor({value,onChange,label='JavaScript-Modellcode'}){
   const host=useRef(null)
   const change=useRef(onChange)
   change.current=onChange
@@ -109,7 +109,7 @@ function CodeEditor({value,onChange}){
       parent:host.current,doc:value,
       extensions:[
         basicSetup,javascript(),EditorView.lineWrapping,
-        EditorView.contentAttributes.of({'aria-label':'JavaScript-Modellcode',spellcheck:'false'}),
+        EditorView.contentAttributes.of({'aria-label':label,spellcheck:'false'}),
         EditorView.updateListener.of(update=>{if(update.docChanged)change.current(update.state.doc.toString())}),
         EditorView.theme({'&':{fontSize:'13px'},'.cm-scroller':{minHeight:'230px',maxHeight:'52vh'}})
       ]

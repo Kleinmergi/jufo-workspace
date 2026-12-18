@@ -72,6 +72,9 @@ export async function readMeasurements(files){
   }
   if(!fields?.length||fields.length>48||rows.length>5000||rows.some(row=>row.length!==fields.length))
     throw new Error('Erwartet wird eine Tabelle mit Kopfzeile und höchstens 48 Spalten und 5000 Zeilen.')
-  const columns=fields.map(column).map((field,i)=>rows.some(row=>row[i].trim()&&!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[-+]?\d+)?$/i.test(row[i].trim()))?{...field,kind:'text'}:field)
-  return {title,columns,rows}
+  return {title,columns:measurementColumns(fields,rows),rows}
+}
+
+export function measurementColumns(fields,rows){
+  return fields.map(column).map((field,i)=>rows.some(row=>row[i].trim()&&!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[-+]?\d+)?$/i.test(row[i].trim()))?{...field,kind:'text'}:field)
 }

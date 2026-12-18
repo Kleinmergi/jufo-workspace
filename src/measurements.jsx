@@ -7,7 +7,8 @@ import { Empty, Field, Heading, IconButton, Modal, NewButton, Panel, download, n
 import { numeric } from '../server/measurement-schema.mjs'
 import { MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
 import { summarize, histogram } from './measurement-analysis.mjs'
-import { measurementFiles, readMeasurements } from './measurement-import.mjs'
+import { measurementColumns, measurementFiles, readMeasurements } from './measurement-import.mjs'
+import MeasurementParser from './measurement-parser'
 import { RecordHistory } from './record-history'
 
 const label=col=>col?col.name+(col.unit?' ['+col.unit+']':''):''
@@ -263,7 +264,7 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
         </details>
         <Plot data={d} compare={compare} options={o} chartRef={chart}/>
       </>}
-      <Field label="Experiment verknüpfen" value={d.links?.[0]} onChange={v=>change('links',v?[v]:[])} options={[[ '', '—'],...view.records.filter(r=>r.type==='experiment').map(r=>[r.id,r.data.title])]} disabled={archived}/>
+      <Field label="Experiment verknüpfen" value={d.links?.find(id=>view.records.some(record=>record.id===id&&record.type==='experiment'))||''} onChange={v=>change('links',[...(d.links||[]).filter(id=>!view.records.some(record=>record.id===id&&record.type==='experiment')),...(v?[v]:[])])} options={[[ '', '—'],...view.records.filter(r=>r.type==='experiment').map(r=>[r.id,r.data.title])]} disabled={archived}/>
       {action.error&&<div className="error" role="alert">{action.error}</div>}
       {!archived&&<div className="form-footer">{record&&<button type="button" className="btn danger" onClick={()=>setConfirm(!confirm)}><Trash2 size={16}/> Löschen</button>}<button className="btn primary" disabled={action.busy}>{action.busy?'Speichert …':'Speichern'}</button></div>}
       {confirm&&<div className="message">Messreihe dauerhaft löschen? <button className="btn danger" type="button" disabled={action.busy} onClick={()=>action.run(async()=>{await remove(record);close()})}>Löschen bestätigen</button></div>}
@@ -271,22 +272,52 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
     {record&&<RecordHistory project={view.project} record={record} onRestore={user.role!=='student'?async()=>{await refresh();close()}:null}/>}
   </Modal>
 }
-export function Measurements({view,edit}){
+export function Measurements({view,edit,upload}){
   const rows=view.records.filter(r=>r.type==='dataset')
+  const files=view.records.filter(r=>r.type==='file'&&r.data.measurement)
+  const [parser,setParser]=useState(null), [conversion,setConversion]=useState('')
+  const url=file=>'/api/projects/'+view.project.id+'/files/'+file.id
+  function openData(file,data){
+    edit('dataset',null,{...data,links:[file.id]})
+  }
+  async function convert(file){
+    setConversion('')
+    try{
+      const response=await fetch(url(file))
+      if(!response.ok)throw new Error('Die Datei konnte nicht geladen werden.')
+      const data=await readMeasurements([new File([await response.blob()],file.data.title)])
+      openData(file,data)
+    }catch(cause){setConversion(file.data.title+' wurde gespeichert. '+cause.message+' Mit einem eigenen Parser kannst du das Format aufbereiten.')}
+  }
   const input=useRef(), action=useAsync()
   const archived=view.project.data.archived
   return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." />
     <Panel title="Dateiimport und Messprotokoll" icon={Upload}><div className="actions">
     <button className="btn" type="button" disabled={archived} onClick={()=>edit('dataset',null,{mode:'Protokoll'})}>Messprotokoll</button>
     <button className="btn" type="button" disabled={archived||action.busy} onClick={()=>input.current.click()}><Upload size={16}/> Dateien importieren</button>
-    <input ref={input} type="file" aria-label="Messdateien auswählen" accept={measurementFiles} multiple hidden onChange={event=>{
+    <input ref={input} type="file" aria-label="Messdateien auswählen" multiple hidden onChange={event=>{
       const files=[...event.target.files]
       event.target.value=''
-      if(files.length)action.run(async()=>edit('dataset',null,await readMeasurements(files)))
+      if(files.length)action.run(async()=>{for(const file of files)await upload(file,'',{measurement:true})})
     }}/>
     <NewButton disabled={archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>
     </div></Panel>
     {action.error&&<p className="error" role="alert">{action.error}</p>}
-    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button></div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder importiere CSV, TSV, tabellarisches TXT, JSON oder FITS.</Empty>}
+    {!!files.length&&<Panel title="Importierte Rohdateien" icon={Upload}>
+      {conversion&&<p role="status">{conversion}</p>}
+      {files.map(file=><div className="file-row" key={file.id}>
+        <strong>{file.data.title}</strong>
+        <div className="actions">
+          <a className="btn" href={url(file)}>Herunterladen</a>
+          {!archived&&<><button type="button" className="btn" onClick={()=>convert(file)}>Als Messreihe lesen</button>
+          <button type="button" className="btn" onClick={()=>setParser(file)}>Eigener Parser</button></>}
+        </div>
+      </div>)}
+    </Panel>}
+    {parser&&<MeasurementParser file={parser} url={url(parser)} close={()=>setParser(null)} apply={result=>{
+      openData(parser,{title:parser.data.title,columns:measurementColumns(result.columns,result.rows),rows:result.rows})
+      setParser(null)
+    }}/>}
+    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button></div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder lade eine Rohdatei hoch.</Empty>}
   </>
 }

@@ -197,6 +197,16 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
       assert.equal((await student(path))[0].kind,'zip')
       await student(path+'/'+archive.id+'/preview',{status:404})
     }
+    {
+      const raw=new FormData()
+      const bytes=Buffer.from([0,10,128,255])
+      raw.set('measurement','1')
+      raw.set('file',new Blob([bytes]),'sensorformat.unbekannt')
+      const uploaded=await student(p+'/files',{method:'POST',body:raw,status:201})
+      assert.equal(uploaded.data.measurement,true)
+      const download=await student(p+'/files/'+uploaded.id,{raw:true})
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes)
+    }
     const sqlitePath=join(folder,'test.db')
     const localDb=new DatabaseSync(sqlitePath)
     localDb.exec('CREATE TABLE messungen(wert REAL); INSERT INTO messungen VALUES (22.5)')
