@@ -1,5 +1,5 @@
 import React from 'react'
-import { ArrowRight, CalendarDays, CircleCheck, Flag, LayoutGrid, ListTodo, Activity, TriangleAlert, Milestone, Layers3, Calendar, MoreHorizontal, Plus, FlaskConical } from 'lucide-react'
+import { CodeXml, ArrowRight, CalendarDays, CircleCheck, Flag, LayoutGrid, ListTodo, Activity, TriangleAlert, Milestone, Layers3, Calendar, MoreHorizontal, Plus, FlaskConical } from 'lucide-react'
 import { ProjectPhaseCards } from './project-phases'
 import { ModuleTiles, recordModule } from './presentation'
 import { ActivityList, Avatar, Empty, Heading, IconButton, NewButton, Panel, Progress, stats, TaskCheck, TextLink, today, inOrder, pretty, clock } from './shared'
@@ -19,7 +19,7 @@ export function Dashboard({view,user,go,edit,patch,projectMenu,presentation}){
         {d.shortTitle&&d.shortTitle!==d.title&&<p className="project-subtitle">{d.title.slice(d.shortTitle.length).replace(/^\s*[–—-]\s*/,'')}</p>}
         <div className="project-meta"><span><FlaskConical size={14}/>{d.field||'Forschungsprojekt'}</span><span><Calendar size={14}/>JuFo {d.year}</span>{d.grade&&<span>Klasse {d.grade}</span>}{d.demo&&<span className="badge demo">Beispielprojekt</span>}{d.archived&&<span className="badge">Archiviert</span>}</div>
       </div>
-      <div className="actions">{can('tasks')&&<NewButton disabled={d.archived} onClick={()=>edit('task')}>Aufgabe</NewButton>}{projectMenu&&<IconButton icon={MoreHorizontal} label="Projektaktionen" onClick={projectMenu}/>}</div>
+      <div className="actions"><button type="button" className="btn" onClick={()=>go('schueler-apps')}><CodeXml size={17}/> Schüler-Apps</button>{can('tasks')&&<NewButton disabled={d.archived} onClick={()=>edit('task')}>Aufgabe</NewButton>}{projectMenu&&<IconButton icon={MoreHorizontal} label="Projektaktionen" onClick={projectMenu}/>}</div>
     </div>
     {show('metrics')&&<div className="metrics">
       <div className="metric"><span><CircleCheck/> Fortschritt</span><strong>{s.progress}<small> %</small></strong><Progress value={s.progress}/></div>

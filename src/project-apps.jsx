@@ -1,18 +1,20 @@
+import './toolbox.css'
 import React,{useEffect,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, Modal, Spinner } from './shared'
 
-export default function ProjectApps({projects,user}){
+export default function ProjectApps({projects,user,fixedProject,back}){
   const [selected,setSelected]=useState(''), [view,setView]=useState('apps')
-  const teacher=user.role!=='student'
-  const project=projects.find(item=>item.id===selected)||projects[0]
+  const teacher=!fixedProject&&user.role!=='student'
+  const project=fixedProject||projects.find(item=>item.id===selected)||projects[0]
   return <>
-    <Heading title="Schüler-Apps" subtitle="Entwickelte Apps aus deinen Jugend-forscht-Projekten."/>
+    <Heading title="Schüler-Apps" subtitle={fixedProject?.data.title||'Entwickelte Apps aus deinen Jugend-forscht-Projekten.'}
+      actions={back&&<button type="button" className="btn" onClick={back}>Zur Projektübersicht</button>}/>
     {project?<div className="form">
       {teacher&&<div className="actions" role="group" aria-label="Ansicht">
         <button type="button" className="btn" aria-pressed={view==='apps'} onClick={()=>setView('apps')}>Nach App</button>
         <button type="button" className="btn" aria-pressed={view==='projects'} onClick={()=>setView('projects')}>Projektverwaltung</button>
       </div>}
-      <Field label={teacher&&view==='apps'?'Projekt für neue Uploads':'Projekt'} options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>
+      {!fixedProject&&<Field label={teacher&&view==='apps'?'Projekt für neue Uploads':'Projekt'} options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>}
       <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
@@ -28,6 +30,8 @@ function AppList({project,projects,teacher,view}){
       (await api('/projects/'+source.id+'/apps',{signal})).map(item=>({...item,source}))))
     const catalog=new Map()
     for(const item of lists.flat()){
+      if(!teacher&&item.managed&&!item.visible)continue
+      if(!teacher){catalog.set(item.id,{...item,managed:false});continue}
       if(item.managed||item.source.id===project.id&&!catalog.has(item.id))catalog.set(item.id,item)
     }
     return [...catalog.values()].sort((a,b)=>a.title.localeCompare(b.title,'de'))

@@ -15,6 +15,7 @@ import './style.css'
 
 const SqlWorkspace=lazy(()=>import('./sql-workspace'))
 const SensorDashboards=lazy(()=>import('./sensor-dashboards'))
+const ProjectApps=lazy(()=>import('./project-apps'))
 const Toolbox=lazy(()=>import('./toolbox'))
 const SensorWorkspace=lazy(()=>import('./sensor-workspace').then(m=>({default:m.SensorWorkspace})))
 const Collection=lazy(()=>import('./collections').then(m=>({default:m.Collection})))
@@ -27,7 +28,7 @@ const Measurements=lazy(()=>import('./measurements').then(m=>({default:m.Measure
 const IDE=lazy(()=>import('./ide').then(m=>({default:m.IDE})))
 const ProjectVersions=lazy(()=>import('./project-versions').then(m=>({default:m.ProjectVersions})))
 const emptyPortfolio={projects:[],summary:[],members:[]}
-const known=new Set(modules.map(m=>m[0]))
+const known=new Set([...modules.map(m=>m[0]),'schueler-apps'])
 function readRoute(){
   const [id,tab='overview',item='']=location.hash.slice(1).split('/')
   if(!id)return {id:null,tab:'portfolio'}
@@ -60,7 +61,7 @@ function App(){
   const learner=user?.role==='student'||preview
   const configured=data?projectPresentation(data.project):normalizePresentation()
   const presentation=learner?configured:{...normalizePresentation(),layout:configured.layout}
-  const can=module=>presentation.modules.includes(module)&&(!lite||liteModules.includes(module))
+  const can=module=>module==='schueler-apps'||presentation.modules.includes(module)&&(!lite||liteModules.includes(module))
   const allowedRecord=type=>type!=='sensorPreset'&&(!recordModule[type]||can(recordModule[type]))
   const tab=pid?(data&&!can(requestedTab)?'overview':requestedTab):lite&&requestedTab!=='werkzeuge'?'portfolio':requestedTab
   const close=()=>setModal(null)
@@ -238,7 +239,8 @@ function App(){
     const displayUser=preview?{...user,role:'student'}:user
     const transfer=teacher&&!preview&&!lite?()=>setModal({type:'planning-transfer'}):undefined
     const shared={view:data,user:displayUser,edit,patch,create,upload,refresh,notify,allowedRecord,transfer}
-    if(lite&&tab==='overview')content=<LiteHome {...shared} can={can} go={go}/>
+    if(tab==='schueler-apps')content=<ProjectApps key={pid} user={displayUser} fixedProject={data.project} back={()=>go('overview')}/>
+    else if(lite&&tab==='overview')content=<LiteHome {...shared} can={can} go={go}/>
     else if(lite&&tab==='tasks')content=<LiteTasks {...shared}/>
     else if(lite&&tab==='dataset')content=<LiteMeasurements {...shared}/>
     else if(lite&&tab==='journal')content=<LiteNotes {...shared}/>

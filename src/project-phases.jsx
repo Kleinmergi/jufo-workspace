@@ -1,5 +1,5 @@
 import React from 'react'
-import { ArrowRight, ChartNoAxesCombined, FlaskConical, ListChecks } from 'lucide-react'
+import { CodeXml, ArrowRight, ChartNoAxesCombined, FlaskConical, ListChecks } from 'lucide-react'
 import { ModuleIcon, modules } from './shared'
 
 const phases=[
@@ -19,6 +19,7 @@ function ModuleLink({id,go,tab}){
 export function ProjectNavigation({can,go,tab}){
   return <nav className="module-nav project-phase-nav" aria-label="Projektmodule">
     <ModuleLink id="overview" go={go} tab={tab}/>
+    <button type="button" className={'nav-item '+(tab==='schueler-apps'?'current':'')} title="Schüler-Apps" aria-current={tab==='schueler-apps'?'page':undefined} onClick={()=>go('schueler-apps')}><CodeXml size={18}/><span>Schüler-Apps</span></button>
     {[...phases,{label:'Projektorganisation',modules:shared}].map(phase=>{
       const visible=phase.modules.filter(can)
       return visible.length>0&&<div className="project-phase-nav-group" key={phase.label} role="group" aria-label={phase.label}>

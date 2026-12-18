@@ -1,7 +1,7 @@
 import { MeasurementField } from './measurement-fields'
 import React,{useState} from 'react'
 import { ProjectPhaseCards } from './project-phases'
-import { ArrowRight, BookOpen, Check, ChartNoAxesCombined, ListTodo, Plus } from 'lucide-react'
+import { CodeXml, ArrowRight, BookOpen, Check, ChartNoAxesCombined, ListTodo, Plus } from 'lucide-react'
 import { Empty, Field, Heading, Modal, ModuleIcon, NewButton, Panel, TaskCheck, inOrder, isDone, pretty, today, useAsync } from './shared'
 
 const tools=[
@@ -19,7 +19,7 @@ export function LiteHome({view,user,can,go,edit,patch}){
   const ownTasks=records.filter(r=>r.type==='task'&&!isDone(r)&&r.data.assignees?.includes(user.id)).sort(inOrder('end')).slice(0,4)
   const title=project.data.shortTitle||project.data.title
   return <div className="lite-home">
-    <Heading title={title}/>
+    <Heading title={title} actions={<button type="button" className="btn" onClick={()=>go('schueler-apps')}><CodeXml size={17}/> Schüler-Apps</button>}/>
     <ProjectPhaseCards can={can} go={go}/>
     {modules.length?<div className="lite-shortcuts" aria-label="Schnellerfassung">{modules.map(tool=>
       <section className="lite-shortcut" key={tool.id}>
