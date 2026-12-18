@@ -6,6 +6,7 @@ import { liteModules } from './lite'
 import { categories, modes, nativeTools, startingPoints, tools } from './tool-catalog'
 import './toolbox.css'
 
+const ProjectApps=lazy(()=>import('./project-apps'))
 const SceneLab=lazy(()=>import('./scene-lab'))
 const SimulationStudio=lazy(()=>import('./simulation-studio'))
 const ParticleLab=lazy(()=>import('./particle-lab'))
@@ -68,6 +69,11 @@ export default function Toolbox({user,opened,projects,lite,onProject}){
     setOnlyFavorites(false)
   }
 
+  if(opened==='schueler-apps')return <div className="toolbox">
+    <a className="text-button toolbox-back" href="#werkzeuge"><ArrowLeft size={17}/> Werkzeugkatalog</a>
+    <Suspense fallback={<Spinner/>}><ProjectApps user={user} projects={projects}/></Suspense>
+  </div>
+
   if(Lab)return <div className="toolbox">
     <a className="text-button toolbox-back" href="#werkzeuge"><ArrowLeft size={17}/> Werkzeugkatalog</a>
     <Suspense fallback={<Spinner/>}><Lab userId={user.id} projects={projects}/></Suspense>
@@ -81,7 +87,7 @@ export default function Toolbox({user,opened,projects,lite,onProject}){
   })
 
   return <div className="toolbox">
-    <Heading title="Wissenschaftliche Werkzeuge" subtitle={tools.length+' Werkzeuge zum Messen, Auswerten und Simulieren.'} icon={Wrench} actions={<a className="btn primary" href="#werkzeuge/simulation"><FlaskConical size={17}/> Simulationslabor</a>}/>
+    <Heading title="Wissenschaftliche Werkzeuge" subtitle={tools.length+' Werkzeuge zum Messen, Auswerten und Simulieren.'} icon={Wrench} actions={<><a className="btn" href="#werkzeuge/schueler-apps"><CodeXml size={17}/> Schüler-Apps</a><a className="btn primary" href="#werkzeuge/simulation"><FlaskConical size={17}/> Simulationslabor</a></>}/>
     <div className="panel toolbox-filter">
       <label className="toolbox-search">
         <Search size={20} aria-hidden="true"/>

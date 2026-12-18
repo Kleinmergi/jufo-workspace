@@ -826,6 +826,46 @@ function upload(req,res,next){
   writable(req.project)
   multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:2}}).single('file')(req,res,next)
 }
+const projectApps='/api/projects/:pid/apps'
+const appMetadata='id,title,filename,kind,visible,browser,length(bytes) AS size'
+function visibleApp(req,includeBytes=false){
+  const item=get('SELECT '+appMetadata+(includeBytes?',bytes':'')+' FROM project_apps WHERE project_id=? AND id=?',req.project.id,req.params.appId)
+  if(!item||req.user.role==='student'&&!item.visible)bad(404,'App nicht gefunden.')
+  return item
+}
+app.get(projectApps,projectRoute,(req,res)=>{
+  res.json(all('SELECT '+appMetadata+' FROM project_apps WHERE project_id=? AND (? OR visible=1) ORDER BY title,id',req.project.id,req.user.role==='student'?0:1))
+})
+app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
+  if(!req.file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
+  const filename=string(req.file.originalname,240)
+  const kind=/\.html?$/i.test(filename)?'html':/\.zip$/i.test(filename)?'zip':''
+  const bytes=req.file.buffer
+  if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
+  const title=string(req.body.title,160)||filename
+  const id=randomUUID()
+  run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes) VALUES(?,?,?,?,?,?,?)',
+    id,req.project.id,title,filename,kind,kind==='html'?1:0,bytes)
+  res.status(201).json({id})
+})
+app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  const item=visibleApp(req)
+  if(typeof req.body?.visible!=='boolean'||typeof req.body?.browser!=='boolean')bad(400,'Die Freigabe ist ungültig.')
+  run('UPDATE project_apps SET visible=?,browser=? WHERE id=?',req.body.visible?1:0,item.kind==='html'&&req.body.browser?1:0,item.id)
+  res.json({ok:true})
+})
+app.get(projectApps+'/:appId/download',projectRoute,(req,res)=>{
+  const item=visibleApp(req,true)
+  res.attachment(item.filename).type('application/octet-stream').send(Buffer.from(item.bytes))
+})
+app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
+  const item=visibleApp(req,true)
+  if(item.kind!=='html'||!item.browser)bad(404,'Die Browseransicht ist nicht verfügbar.')
+  res.set('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+  res.set('Referrer-Policy','no-referrer')
+  res.type('html').send(Buffer.from(item.bytes))
+})
 app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   if(!req.file) bad(400,'Wähle eine Datei aus.')
   const data=sanitize('file',{title:req.file.originalname,folder:req.body.folder},req.project.id), bytes=req.file.buffer
