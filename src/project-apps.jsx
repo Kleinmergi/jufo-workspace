@@ -176,17 +176,37 @@ function AppList({project,projects,teacher,view,dataSources}){
     if(!thumbnail){setNotice('Diese App konnte nicht als Bild gerendert werden. Das vorhandene Titelbild bleibt sichtbar.');return}
     await api(itemPath+'/thumbnail',{method:'PUT',body:{thumbnail}})
   }
+  async function toolForm(form){
+    const body=new FormData(form)
+    const own=body.get('ownThumbnail')
+    body.delete('ownThumbnail')
+    if(own?.size)body.set('thumbnail',await prepareToolThumbnail(own))
+    if(body.has('file')&&!body.get('file').size)body.delete('file')
+    return body
+  }
+  async function replace(event,itemPath){
+    event.preventDefault()
+    const form=event.currentTarget
+    setNotice('')
+    const saved=await mutate(async()=>{
+      await api(itemPath,{method:'PUT',body:await toolForm(form)})
+      setNotice('Tool aktualisiert.')
+    })
+    if(saved){
+      for(const field of form.querySelectorAll('input[type="file"]'))field.value=''
+      const details=form.closest('details')
+      if(details)details.open=false
+    }
+  }
   async function upload(event){
     event.preventDefault()
     const form=event.currentTarget
-    const body=new FormData(form)
     setNotice('')
     const saved=await mutate(async()=>{
-      const own=body.get('ownThumbnail')
-      body.delete('ownThumbnail')
-      if(own?.size)body.set('thumbnail',await prepareToolThumbnail(own))
+      const body=await toolForm(form)
+      const own=body.has('thumbnail')
       const {id}=await api(path,{method:'POST',body})
-      if(!own?.size&&/\.html?$/i.test(body.get('file')?.name||'')){
+      if(!own&&/\.html?$/i.test(body.get('file')?.name||'')){
         try{await saveThumbnail(path+'/'+id)}catch{setNotice('Die App wurde hochgeladen. Ihr Vorschaubild konnte nicht gespeichert werden.')}
       }
     })
@@ -235,6 +255,16 @@ function AppList({project,projects,teacher,view,dataSources}){
             {item.browser===1&&<OpenOptions url={url+'/preview'} open={mode=>openTool(item,url+'/preview',mode)}/>}
             {item.web_url?<a className="btn" href={item.web_url} target="_blank" rel="noopener noreferrer">Link öffnen <ArrowUpRight size={14}/></a>:<a className="btn" href={url+'/download'}>Herunterladen</a>}
           </div>
+          {item.managed&&!item.source.data.archived&&<details>
+            <summary>Tool aktualisieren</summary>
+            <form className="form" onSubmit={event=>replace(event,itemPath)}>
+              <label className="field"><span>Titel</span><input name="title" defaultValue={item.title} maxLength={160} required disabled={busy}/></label>
+              {item.web_url?<label className="field"><span>Webadresse</span><input name="webUrl" type="url" defaultValue={item.web_url} maxLength={2048} required disabled={busy}/></label>:
+                <label className="field"><span>Neue Datei (optional)</span><input name="file" type="file" accept={item.kind==='zip'?'.zip':'.html,.htm'} disabled={busy}/></label>}
+              <label className="field"><span>Neues Vorschaubild (optional)</span><input name="ownThumbnail" type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}/></label>
+              <button type="submit" className="btn primary" disabled={busy}>Änderungen speichern</button>
+            </form>
+          </details>}
           {teacher&&item.managed&&(view==='projects'?projectToggle(project):<>
             {item.kind==='html'&&<>
               <Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy||item.source.data.archived} onChange={value=>update(!!item.visible,value)}/>

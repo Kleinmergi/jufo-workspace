@@ -879,29 +879,58 @@ function embeddedThumbnail(html){
 }
 const validThumbnail=value=>typeof value==='string'&&value.length<=350000&&
   /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)
+function toolWebAddress(raw){
+  const value=typeof raw==='string'?raw.trim():''
+  const target=URL.parse(value)
+  if(value.length>2048||!target||!['https:','http:'].includes(target.protocol)||target.username||target.password)
+    bad(400,'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Anmeldedaten ein.')
+  return target
+}
+function toolFile(file){
+  if(!file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
+  const filename=string(file.originalname,240)
+  const kind=/\.html?$/i.test(filename)?'html':/\.zip$/i.test(filename)?'zip':''
+  const bytes=file.buffer
+  if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
+  return {filename,kind,bytes}
+}
 app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   const supplied=req.body.thumbnail
   if(supplied!==undefined&&!validThumbnail(supplied))bad(400,'Das Vorschaubild ist ungültig.')
   const id=randomUUID()
   const title=string(req.body.title,160)
   if(req.body.webUrl!==undefined){
-    const raw=typeof req.body.webUrl==='string'?req.body.webUrl.trim():''
-    const target=URL.parse(raw)
-    if(req.file||raw.length>2048||!target||!['https:','http:'].includes(target.protocol)||target.username||target.password)
-      bad(400,'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Anmeldedaten ein.')
+    if(req.file)bad(400,'Wähle einen Weblink oder eine Datei.')
+    const target=toolWebAddress(req.body.webUrl)
     run("INSERT INTO project_apps(id,project_id,title,filename,kind,bytes,thumbnail,web_url) VALUES(?,?,?,'','html',?,?,?)",
       id,req.project.id,title||target.hostname,Buffer.alloc(0),supplied??null,target.href)
   }else{
-    if(!req.file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
-    const filename=string(req.file.originalname,240)
-    const kind=/\.html?$/i.test(filename)?'html':/\.zip$/i.test(filename)?'zip':''
-    const bytes=req.file.buffer
-    if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
+    const {filename,kind,bytes}=toolFile(req.file)
     const thumbnail=supplied??(kind==='html'?embeddedThumbnail(bytes.toString('utf8')):null)
     run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes,thumbnail) VALUES(?,?,?,?,?,?,?,?)',
       id,req.project.id,title||filename,filename,kind,kind==='html'?1:0,bytes,thumbnail)
   }
   res.status(201).json({id})
+})
+app.put(projectApps+'/:appId',teacher,projectRoute,upload,(req,res)=>{
+  const item=get('SELECT id,title,kind,web_url FROM project_apps WHERE id=? AND project_id=?',req.params.appId,req.project.id)
+  if(!item)bad(404,'Tool nicht gefunden.')
+  const thumbnail=req.body.thumbnail
+  if(thumbnail!==undefined&&!validThumbnail(thumbnail))bad(400,'Das Vorschaubild ist ungültig.')
+  const title=string(req.body.title,160)||item.title
+  transaction(()=>{
+    if(item.web_url){
+      if(req.file)bad(400,'Ein Weblink kann nur durch eine Webadresse ersetzt werden.')
+      const target=toolWebAddress(req.body.webUrl??item.web_url)
+      run('UPDATE project_apps SET web_url=? WHERE id=?',target.href,item.id)
+    }else if(req.file){
+      const {filename,kind,bytes}=toolFile(req.file)
+      if(kind!==item.kind)bad(400,'Die neue Datei muss denselben Dateityp haben.')
+      run('UPDATE project_apps SET filename=?,bytes=? WHERE id=?',filename,bytes,item.id)
+    }else if(req.body.webUrl!==undefined)bad(400,'Dieses Tool erwartet eine Datei.')
+    run('UPDATE project_apps SET title=?,thumbnail=COALESCE(?,thumbnail) WHERE id=?',title,thumbnail??null,item.id)
+  })
+  res.json({ok:true})
 })
 app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
   writable(req.project)
