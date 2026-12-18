@@ -7,6 +7,9 @@ import { Empty, Field, Heading, IconButton, Modal, NewButton, Panel, download, n
 import { numeric } from '../server/measurement-schema.mjs'
 import { MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
 import { summarize, histogram } from './measurement-analysis.mjs'
+import { measurementColumns, measurementFiles, readMeasurements } from './measurement-import.mjs'
+import MeasurementParser from './measurement-parser'
+import MeasurementProtocol, { defaultProtocol } from './measurement-protocol'
 import { RecordHistory } from './record-history'
 
 const label=col=>col?col.name+(col.unit?' ['+col.unit+']':''):''
@@ -169,11 +172,15 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
   const change=(k,v)=>set(old=>({...old,[k]:v}))
   const chartField=(k,l,options)=><Field key={k} label={l} value={o[k]} onChange={v=>setOptions(old=>({...old,[k]:v}))} options={options}/>
   function addColumn(){set(old=>({...old,columns:[...old.columns,{name:'Spalte '+(old.columns.length+1),unit:''}],rows:old.rows.map(r=>[...r,''])}))}
-  function dropColumn(i){set(old=>({...old,columns:old.columns.filter((_,j)=>i!==j),rows:old.rows.map(r=>r.filter((_,j)=>i!==j))}))}
+  const mapAxes=(blocks,map)=>blocks?.map(block=>block.type==='diagram'?{...block,x:map(block.x,'index'),y:map(block.y,'')}:block)
+  function dropColumn(i){
+    const shift=(axis,fallback)=>axis===''||axis==='index'?axis:Number(axis)===i?fallback:String(Number(axis)>i?Number(axis)-1:Number(axis))
+    set(old=>({...old,columns:old.columns.filter((_,j)=>i!==j),rows:old.rows.map(r=>r.filter((_,j)=>i!==j)),protocol:mapAxes(old.protocol,shift)}))
+  }
   function moveColumn(from,to){
     const swap=items=>items.map((item,index)=>index===from?items[to]:index===to?items[from]:item)
-    set(old=>({...old,columns:swap(old.columns),rows:old.rows.map(swap)}))
     const index=value=>Number(value)===from&&value!==''?String(to):Number(value)===to&&value!==''?String(from):value
+    set(old=>({...old,columns:swap(old.columns),rows:old.rows.map(swap),protocol:mapAxes(old.protocol,index)}))
     setOptions(old=>({...old,x:index(old.x),y:index(old.y),error:index(old.error),group:index(old.group)}))
   }
   function removeField(index){
@@ -181,27 +188,30 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
     dropColumn(index)
   }
   function exportCSV(){download('JuFo-Messdaten.csv',Papa.unparse({fields:d.columns.map(label),data:d.rows},{delimiter:';',escapeFormulae:true}),'text/csv;charset=utf-8')}
-  function importCSV(file){
-    if(!file)return
+  function importFiles(files){
+    if(!files.length)return
     action.run(async()=>{
-      if(file.size>2_000_000)throw new Error('Die CSV-Datei darf höchstens 2 MB groß sein.')
-      const result=Papa.parse((await file.text()).replace(/^\uFEFF/,''),{skipEmptyLines:'greedy'})
-      const [fields,...rows]=result.data
-      if(!fields?.length||fields.length>48||rows.length>5000||rows.some(r=>r.length!==fields.length))throw new Error('Die CSV-Datei braucht eine Kopfzeile und gleich lange Datenzeilen (maximal 48 Spalten und 5000 Zeilen).')
-      if(rows[0]&&d.rows.some(r=>r.some(Boolean))&&!window.confirm('Vorhandene Messwerte durch die CSV-Daten ersetzen?')) return
-      set({...d,columns:fields.map((name,i)=>{const m=/^(.*?)\s*\[([^\]]*)\]$/.exec(name);return {name:(m?m[1]:name)||'Spalte '+(i+1),unit:m?m[2]:''}}),rows})
+      const imported=await readMeasurements(files)
+      if(d.rows.some(r=>r.some(Boolean))&&!window.confirm('Vorhandene Messwerte durch den Import ersetzen?'))return
+      set({...d,...imported,title:d.title||imported.title,protocol:mapAxes(d.protocol,(_,fallback)=>fallback)})
+      const indices=imported.columns.flatMap((column,index)=>column.kind==='text'?[]:[String(index)])
+      setOptions(old=>({...old,x:indices.length>1?indices[0]:'index',y:indices[1]||indices[0]||'0'}))
     })
     input.current.value=''
   }
   function saveImage(){if(!chart.current)return;const href=chart.current.toBase64Image();const a=document.createElement('a');a.href=href;a.download='JuFo-Diagramm.png';a.click()}
-  return <Modal module="dataset" title={record?'Messreihe bearbeiten':'Messreihe anlegen'} close={close} wide>
-    <form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{await save('dataset',{...d,columns:prepareColumns(d.columns)},record);close()})}}>
-      <Field label="Titel" value={d.title} onChange={v=>change('title',v)} required disabled={archived}/>
-      <div className="toolbar"><div className="tabs">{['Tabelle','Messaufbau','Diagramm'].map(t=><button type="button" key={t} onClick={()=>setMode(t)} className={mode===t?'selected':''}>{t}</button>)}</div><div className="actions">{mode==='Tabelle'?<><button className="btn" type="button" onClick={exportCSV}><Download size={16}/> CSV</button>{!archived&&<><button className="btn" type="button" onClick={()=>input.current.click()}><Upload size={16}/> CSV laden</button><input ref={input} type="file" accept=".csv,text/csv" hidden onChange={e=>importCSV(e.target.files[0])}/></>}</>:mode==='Diagramm'&&<button className="btn" type="button" onClick={saveImage}><Download size={16}/> PNG</button>}</div></div>
-      {mode==='Tabelle'?<>
+  const table=<>
         <div className="data-scroll"><table className="data-grid"><thead><tr><th scope="col">#</th>{d.columns.map((c,i)=><th key={i} scope="col"><div className="row"><input aria-label={'Name Spalte '+(i+1)} placeholder="Spaltenname" value={c.name} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,name:e.target.value}:x))} disabled={archived} required/><input aria-label={'Einheit Spalte '+(i+1)} placeholder="Einheit" value={c.unit} onChange={e=>change('columns',d.columns.map((x,j)=>j===i?{...x,unit:e.target.value}:x))} disabled={archived}/>{!archived&&d.columns.length>1&&<IconButton icon={Trash2} label={'Spalte '+(i+1)+' löschen'} onClick={()=>dropColumn(i)}/>}</div></th>)}{!archived&&<th/>}</tr></thead><tbody>{d.rows.map((row,i)=><tr key={i}><th scope="row">{i+1}</th>{d.columns.map((c,j)=><td key={j}><MeasurementField column={prepareColumns([c])[0]} label={c.name+', Zeile '+(i+1)} value={row[j]??''} disabled={archived} onChange={value=>set(old=>({...old,rows:old.rows.map((r,k)=>i===k?r.map((cell,l)=>j===l?value:cell):r)}))}/></td>)}{!archived&&<td><IconButton icon={Trash2} label={'Zeile '+(i+1)+' löschen'} onClick={()=>change('rows',d.rows.filter((_,j)=>j!==i))}/></td>}</tr>)}</tbody></table></div>
         {!archived&&<div className="actions"><button type="button" className="btn" disabled={d.rows.length>=5000} onClick={()=>change('rows',[...d.rows,d.columns.map(()=>'')])}><Plus size={16}/> Zeile</button>{d.rows.length>0&&d.columns.some(column=>column.repeat)&&<button type="button" className="btn" disabled={d.rows.length>=5000} onClick={()=>change('rows',[...d.rows,d.columns.map((column,i)=>column.repeat?d.rows.at(-1)[i]||'':'')])}>Messung wiederholen</button>}<button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Spalte</button></div>}
-      </>:mode==='Messaufbau'?<>
+  </>
+  return <Modal module="dataset" title={record?'Messreihe bearbeiten':'Messreihe anlegen'} close={close} wide>
+    <form className="form" onSubmit={e=>{e.preventDefault();action.run(async()=>{await save('dataset',{...d,columns:prepareColumns(d.columns),...((mode==='Protokoll'||model.defaults?.mode==='Protokoll')?{protocol:d.protocol??defaultProtocol}:{})},record);close()})}}>
+      <Field label="Titel" value={d.title} onChange={v=>change('title',v)} required disabled={archived}/>
+      <div className="toolbar"><div className="tabs">{['Tabelle','Messaufbau','Protokoll','Diagramm'].map(t=><button type="button" key={t} onClick={()=>setMode(t)} className={mode===t?'selected':''}>{t}</button>)}</div><div className="actions">{mode==='Tabelle'?<><button className="btn" type="button" onClick={exportCSV}><Download size={16}/> CSV</button>{!archived&&<><button className="btn" type="button" onClick={()=>input.current.click()}><Upload size={16}/> Dateien importieren</button><input ref={input} type="file" accept={measurementFiles} multiple hidden onChange={e=>importFiles([...e.target.files])}/></>}</>:mode==='Diagramm'&&<button className="btn" type="button" onClick={saveImage}><Download size={16}/> PNG</button>}</div></div>
+      {mode==='Tabelle'?table:mode==='Protokoll'?<MeasurementProtocol data={d} change={change} disabled={archived}
+        editSchema={()=>setMode('Messaufbau')} renderTable={()=>table}
+        exportTemplate={()=>download('Messprotokoll-Vorlage.csv',Papa.unparse({fields:d.columns.map(label),data:[]},{delimiter:';',escapeFormulae:true}),'text/csv;charset=utf-8')}/>
+      :mode==='Messaufbau'?<>
         <SchemaEditor columns={d.columns} change={columns=>change('columns',columns)} disabled={archived} move={moveColumn} remove={removeField}/>
         {!archived&&<button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Feld hinzufügen</button>}
       </>:<>
@@ -226,7 +236,7 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
         </details>
         <Plot data={d} compare={compare} options={o} chartRef={chart}/>
       </>}
-      <Field label="Experiment verknüpfen" value={d.links?.[0]} onChange={v=>change('links',v?[v]:[])} options={[[ '', '—'],...view.records.filter(r=>r.type==='experiment').map(r=>[r.id,r.data.title])]} disabled={archived}/>
+      <Field label="Experiment verknüpfen" value={d.links?.find(id=>view.records.some(record=>record.id===id&&record.type==='experiment'))||''} onChange={v=>change('links',[...(d.links||[]).filter(id=>!view.records.some(record=>record.id===id&&record.type==='experiment')),...(v?[v]:[])])} options={[[ '', '—'],...view.records.filter(r=>r.type==='experiment').map(r=>[r.id,r.data.title])]} disabled={archived}/>
       {action.error&&<div className="error" role="alert">{action.error}</div>}
       {!archived&&<div className="form-footer">{record&&<button type="button" className="btn danger" onClick={()=>setConfirm(!confirm)}><Trash2 size={16}/> Löschen</button>}<button className="btn primary" disabled={action.busy}>{action.busy?'Speichert …':'Speichern'}</button></div>}
       {confirm&&<div className="message">Messreihe dauerhaft löschen? <button className="btn danger" type="button" disabled={action.busy} onClick={()=>action.run(async()=>{await remove(record);close()})}>Löschen bestätigen</button></div>}
@@ -234,8 +244,52 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
     {record&&<RecordHistory project={view.project} record={record} onRestore={user.role!=='student'?async()=>{await refresh();close()}:null}/>}
   </Modal>
 }
-export function Measurements({view,edit}){
+export function Measurements({view,edit,upload}){
   const rows=view.records.filter(r=>r.type==='dataset')
-  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." actions={<NewButton disabled={view.project.data.archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>}/>
-    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder importiere eine CSV-Datei.</Empty>}</>
+  const files=view.records.filter(r=>r.type==='file'&&r.data.measurement)
+  const [parser,setParser]=useState(null), [conversion,setConversion]=useState('')
+  const url=file=>'/api/projects/'+view.project.id+'/files/'+file.id
+  function openData(file,data){
+    edit('dataset',null,{...data,links:[file.id]})
+  }
+  async function convert(file){
+    setConversion('')
+    try{
+      const response=await fetch(url(file))
+      if(!response.ok)throw new Error('Die Datei konnte nicht geladen werden.')
+      const data=await readMeasurements([new File([await response.blob()],file.data.title)])
+      openData(file,data)
+    }catch(cause){setConversion(file.data.title+' wurde gespeichert. '+cause.message+' Mit einem eigenen Parser kannst du das Format aufbereiten.')}
+  }
+  const input=useRef(), action=useAsync()
+  const archived=view.project.data.archived
+  return <><Heading title="Messdaten" subtitle="Messreihen erfassen, auswerten und vergleichen." />
+    <Panel title="Dateiimport und Messprotokoll" icon={Upload}><div className="actions">
+    <button className="btn" type="button" disabled={archived} onClick={()=>edit('dataset',null,{mode:'Protokoll'})}>Messprotokoll</button>
+    <button className="btn" type="button" disabled={archived||action.busy} onClick={()=>input.current.click()}><Upload size={16}/> Dateien importieren</button>
+    <input ref={input} type="file" aria-label="Messdateien auswählen" multiple hidden onChange={event=>{
+      const files=[...event.target.files]
+      event.target.value=''
+      if(files.length)action.run(async()=>{for(const file of files)await upload(file,'',{measurement:true})})
+    }}/>
+    <NewButton disabled={archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>
+    </div></Panel>
+    {action.error&&<p className="error" role="alert">{action.error}</p>}
+    {!!files.length&&<Panel title="Importierte Rohdateien" icon={Upload}>
+      {conversion&&<p role="status">{conversion}</p>}
+      {files.map(file=><div className="file-row" key={file.id}>
+        <strong>{file.data.title}</strong>
+        <div className="actions">
+          <a className="btn" href={url(file)}>Herunterladen</a>
+          {!archived&&<><button type="button" className="btn" onClick={()=>convert(file)}>Als Messreihe lesen</button>
+          <button type="button" className="btn" onClick={()=>setParser(file)}>Eigener Parser</button></>}
+        </div>
+      </div>)}
+    </Panel>}
+    {parser&&<MeasurementParser file={parser} url={url(parser)} close={()=>setParser(null)} apply={result=>{
+      openData(parser,{title:parser.data.title,columns:measurementColumns(result.columns,result.rows),rows:result.rows})
+      setParser(null)
+    }}/>}
+    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button>{r.data.protocol&&<button className="btn" onClick={()=>edit('dataset',r,{mode:'Protokoll'})}>Protokoll öffnen</button>}</div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder lade eine Rohdatei hoch.</Empty>}
+  </>
 }

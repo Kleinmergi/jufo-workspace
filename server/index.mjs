@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { zipSync, strToU8 } from 'fflate'
@@ -11,12 +12,14 @@ import ICAL from 'ical.js'
 import { get, all, run, transaction, now, unpack, insertRecord, note, backupList, backupPath, saveBackup, storageSize } from './database.mjs'
 import { defaultColumns, seedStructure } from './seed.mjs'
 import { fieldKinds, measurementIssue, numeric } from './measurement-schema.mjs'
+import { exportPlan, preparePlan } from './planning-transfer.mjs'
 import { parseSourceLinks } from './source-links.mjs'
 
 import { normalizePresentation } from './presentation.mjs'
 import { captureWorkspace } from './checkpoint-content.mjs'
 import { validCodePath } from './code-path.mjs'
 import { sensorTemplate } from './sensor-templates.mjs'
+import { cleanDashboard } from './sensor-dashboard.mjs'
 import { cleanCircuit } from './circuit-schema.mjs'
 import { cleanSensorPreset,standardParts,studentCircuitAllowed } from './sensor-catalog.mjs'
 import { gitUpload } from './project-git.mjs'
@@ -27,9 +30,9 @@ const derive = promisify(scrypt)
 const secure = process.env.SECURE_COOKIES !== '0'
 const unoCompiler=process.env.JUFO_UNO_COMPILER_URL
 const sessionLifetime = 7 * 86400_000
-const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','sensorPreset','code','folder','file','onenote','report','comment','message'])
+const types = new Set(['task','phase','milestone','event','journal','source','experiment','dataset','sensor','sensorPreset','sensorDashboard','code','folder','file','onenote','report','comment','message'])
 const templateTypes = new Set(['phase','task','milestone','report'])
-const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
+const labels = {task:'Aufgabe',phase:'Phase',milestone:'Meilenstein',event:'Termin',journal:'Tagebucheintrag',source:'Quelle',experiment:'Experiment',dataset:'Messreihe',sensor:'Schaltung',sensorPreset:'Sensorvorlage',sensorDashboard:'Sensor-Dashboard',code:'Code-Datei',folder:'Ordner',file:'Datei',onenote:'OneNote-Link',report:'Berichtskapitel',comment:'Kommentar',message:'Nachricht'}
 const bad=(status,message)=>{throw Object.assign(new Error(message),{status})}
 const string=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):''
 const hash=value=>createHash('sha256').update(value).digest('hex')
@@ -288,6 +291,7 @@ function copyRecords(records, add, {structureOnly=true}={}) {
     for(const block of data.blocks||[]) if(block.file)block.file=ids.get(block.file)||''
     if(item.type==='task'&&structureOnly) Object.assign(data,{status:'open',progress:0,checklist:(data.checklist||[]).map(x=>({...x,done:false}))})
     if(item.type==='milestone'&&structureOnly) data.done=false
+    if(item.type==='sensorDashboard')data.nodes=data.nodes.map(node=>node.dataset?{...node,dataset:ids.get(node.dataset)||''}:node)
     if(item.type==='file')run('INSERT INTO blobs SELECT ?,data FROM blobs WHERE record_id=?',ids.get(item.id),item.id)
     run('UPDATE records SET data=? WHERE id=?',JSON.stringify(data),ids.get(item.id))
   }
@@ -437,7 +441,7 @@ app.post('/api/projects/:pid/seen',projectRoute,(req,res)=>{
   res.json({})
 })
 
-function sanitize(type,d,pid){
+function sanitize(type,d,pid,context){
   if(!d||typeof d!=='object'||Array.isArray(d)) bad(400,'Ungültiger Inhalt.')
   const title=string(d.title,240)
   if(!title) bad(400,'Ein Titel ist erforderlich.')
@@ -470,21 +474,22 @@ function sanitize(type,d,pid){
   }
   function ref(value,kind){
     if(!value) return ''
-    const record=get('SELECT type FROM records WHERE id=? AND project_id=?',string(value,64),pid)
+    const record=context?context.lookup(value):get('SELECT type FROM records WHERE id=? AND project_id=?',string(value,64),pid)
     if(!record||kind&&record.type!==kind) bad(400,'Eine Verknüpfung ist in diesem Projekt nicht verfügbar.')
     return value
   }
   if(d.links) clean.links=Array.from(new Set(d.links)).slice(0,80).map(id=>ref(id)).filter(Boolean)
   if(type==='task'){
-    const columns=unpack(get('SELECT data FROM projects WHERE id=?',pid)).data.columns
+    const columns=context?.columns??unpack(get('SELECT data FROM projects WHERE id=?',pid)).data.columns
     clean.status=columns.some(c=>c.id===clean.status)?clean.status:'open'
     clean.progress=clean.status==='done'?100:Math.min(99,Math.max(0,Number(d.progress)||0))
     clean.checklist=Array.isArray(d.checklist)?d.checklist.slice(0,100).map(x=>({text:string(x.text,300),done:!!x.done})).filter(x=>x.text):[]
     clean.dependencies=Array.isArray(d.dependencies)?Array.from(new Set(d.dependencies)).slice(0,50).map(id=>ref(id,'task')).filter(Boolean):[]
-    clean.assignees=Array.isArray(d.assignees)?Array.from(new Set(d.assignees)).slice(0,40).filter(id=>get('SELECT 1 FROM members WHERE project_id=? AND user_id=?',pid,string(id,64))):[]
+    clean.assignees=Array.isArray(d.assignees)?Array.from(new Set(d.assignees)).slice(0,40).filter(id=>context?context.memberIds.has(id):get('SELECT 1 FROM members WHERE project_id=? AND user_id=?',pid,string(id,64))):[]
     clean.milestone=ref(d.milestone,'milestone')
   }
   if(['task','milestone'].includes(type)) clean.phase=ref(d.phase,'phase')
+  if(type==='milestone')clean.done=d.done===true
   if(['journal','report'].includes(type)){
     clean.blocks=Array.isArray(d.blocks)?d.blocks.slice(0,100).map(x=>({type:string(x.type,40),text:string(x.text,20000),file:x.file?ref(x.file,'file'):''})):[]
     clean.position=Math.max(0,Math.min(999,Number(d.position)||0))
@@ -517,11 +522,32 @@ function sanitize(type,d,pid){
       })
       return cells
     }):[]
+    if(Object.hasOwn(d,'protocol')){
+      if(!Array.isArray(d.protocol)||d.protocol.length>16)bad(400,'Ein Messprotokoll erlaubt bis zu 16 Blöcke.')
+      const axis=(value,fallback)=>{
+        if(typeof value!=='string'||!/^\d+$/.test(value))return fallback
+        const column=clean.columns[Number(value)]
+        return column&&(!column.kind||column.kind==='number')?String(Number(value)):fallback
+      }
+      clean.protocol=d.protocol.map(block=>{
+        if(!block||!['table','diagram','text'].includes(block.type))bad(400,'Unbekannter Protokollblock.')
+        const base={type:block.type,title:string(block.title,100)}
+        if(block.type==='diagram')return {...base,x:axis(block.x,'index'),y:axis(block.y,'')}
+        const lines=Math.max(1,Math.min(50,Math.trunc(Number(block.lines))|| (block.type==='text'?4:12)))
+        if(block.type==='text')return {...base,lines,hint:string(block.hint,1000),text:string(block.text,6000)}
+        return {...base,lines}
+      })
+    }
   }
   if(type==='code'){
     if(!validCodePath(title))bad(400,'Ungültiger Dateipfad. Nutze Ordnernamen, Buchstaben, Zahlen, Punkt, Unterstrich oder Bindestrich.')
     if(typeof d.content!=='string'||d.content.length>240000||d.content.includes('\0'))bad(400,'Code-Dateien dürfen bis zu 240.000 Zeichen enthalten.')
     clean.content=d.content
+  }
+  if(type==='sensorDashboard'){
+    try{clean.nodes=cleanDashboard(d.nodes,id=>ref(id,'dataset'))}catch(error){bad(400,error.message)}
+    clean.baud=[9600,19200,38400,57600,115200,230400,460800].includes(d.baud)?d.baud:115200
+    clean.links=[...new Set(clean.nodes.filter(node=>node.dataset).map(node=>node.dataset))]
   }
   if(type==='sensorPreset'){
     try{clean.part=cleanSensorPreset({...d.part,name:title})}catch(error){bad(400,error.message)}
@@ -546,7 +572,7 @@ function sanitize(type,d,pid){
   }
   return clean
 }
-function orderedReferences(pid,id,data,type){
+function orderedReferences(pid,id,data,type,lookup=next=>unpack(get('SELECT data FROM records WHERE project_id=? AND id=?',pid,next))){
   const field=type==='task'?'dependencies':type==='folder'?'folder':null
   if(!field) return
   const seen=new Set(), pending=[data[field]].flat().filter(Boolean)
@@ -555,10 +581,44 @@ function orderedReferences(pid,id,data,type){
     if(next===id) bad(400,type==='task'?'Diese Aufgabenabhängigkeit erzeugt einen Kreis.':'Dieser Ordner liegt bereits im Zielordner.')
     if(seen.has(next)) continue
     seen.add(next)
-    const record=unpack(get('SELECT data FROM records WHERE project_id=? AND id=?',pid,next))
+    const record=lookup(next)
     if(record) pending.push(...[record.data[field]].flat().filter(Boolean))
   }
 }
+function planningContext(project){
+  const records=all('SELECT id,type,version,data FROM records WHERE project_id=? ORDER BY created,id',project.id).map(unpack)
+  const members=all('SELECT u.id,u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY u.username',project.id)
+  return {project,records,members,sanitize,checkDependencies:orderedReferences}
+}
+app.get('/api/projects/:pid/planning-transfer',teacher,projectRoute,(req,res)=>{
+  const {project,records,members}=planningContext(req.project)
+  res.json(exportPlan(project,records,members))
+})
+app.post('/api/projects/:pid/planning-transfer/preview',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  res.json(preparePlan(req.body,planningContext(req.project)).preview)
+})
+app.post('/api/projects/:pid/planning-transfer',teacher,projectRoute,(req,res)=>{
+  const {id:pid}=req.project
+  const result=transaction(()=>{
+    const project=projectAccess(pid,req.user)
+    writable(project)
+    const {updates,columns,preview}=preparePlan(req.body?.plan,planningContext(project))
+    if(req.body?.token!==preview.token)bad(409,'Die Planung hat sich geändert. Prüfe die Vorschau erneut.')
+    if(preview.addedColumns.length)run('UPDATE projects SET data=?,version=version+1,updated=? WHERE id=?',
+      JSON.stringify({...project.data,columns}),now(),pid)
+    for(const entry of updates){
+      if(entry.status==='same')continue
+      const time=now(), data=JSON.stringify(entry.data)
+      if(entry.status==='add')run('INSERT INTO records VALUES(?,?,?,?,1,?,?,?)',entry.id,pid,entry.type,data,time,time,req.user.id)
+      else run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND project_id=?',data,time,entry.id,pid)
+      note(pid,req.user.id,entry.status==='add'?'importiert':'per Import aktualisiert',labels[entry.type]+' · '+entry.data.title,entry.id)
+    }
+    if(preview.addedColumns.length)note(pid,req.user.id,'importiert','Kanban-Spalten ergänzt')
+    return preview.counts
+  })
+  res.json(result)
+})
 app.post('/api/projects/:pid/sources/import',teacher,projectRoute,(req,res)=>{
   const {project,user}=req
   writable(project)
@@ -718,8 +778,8 @@ function writeRecord(record,project,user,version,input){
   if(record.type==='sensor')checkStudentCircuit(user,project,data,record.data)
   orderedReferences(project.id,record.id,data,record.type)
   if(record.type==='code')checkCodePath(project.id,data.title,record.id)
-  if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime})
-  if(['journal','report','dataset','experiment','sensor','code'].includes(record.type)){
+  if(record.type==='file')Object.assign(data,{size:record.data.size,mime:record.data.mime,measurement:record.data.measurement})
+  if(['journal','report','dataset','experiment','sensor','sensorDashboard','code'].includes(record.type)){
     const previousEditor=get("SELECT actor FROM activity WHERE project_id=? AND target=? AND action='bearbeitet' ORDER BY seq DESC LIMIT 1",project.id,record.id)
     run('INSERT INTO revisions VALUES(?,?,?,?,?)',record.id,record.version,JSON.stringify(record.data),previousEditor?previousEditor.actor:record.author,record.updated)
   }
@@ -730,11 +790,12 @@ function writeRecord(record,project,user,version,input){
 app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
   writable(project)
-  if(!['experiment','dataset','sensor','code'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
+  if(!['experiment','dataset','sensor','sensorDashboard','code'].includes(record.type))bad(400,'Für diesen Eintrag ist keine Wiederherstellung möglich.')
   const revision=unpack(get('SELECT data FROM revisions WHERE record_id=? AND version=?',record.id,Number(body.revision)))
   if(!revision)bad(404,'Version nicht gefunden.')
   const data={...revision.data,links:revision.data.links?.filter(id=>get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,id))||[]}
   if(data.program&&!get('SELECT id FROM records WHERE project_id=? AND id=?',project.id,data.program))data.program=''
+  if(record.type==='sensorDashboard')data.nodes=data.nodes.map(node=>node.dataset&&!data.links.includes(node.dataset)?{...node,dataset:''}:node)
   transaction(()=>writeRecord(record,project,user,body.version,data))
   res.json({})
 })
@@ -745,12 +806,16 @@ app.delete('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>
   if(record.type==='sensorPreset'&&user.role==='student')bad(403,'Nur betreuende Lehrkräfte können Sensorvorlagen löschen.')
   transaction(()=>{
     if(Number(req.body?.version)!==record.version) bad(409,'Eintrag wurde zwischenzeitlich geändert.')
-    const siblings=all('SELECT id,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
+    const siblings=all('SELECT id,type,data FROM records WHERE project_id=? AND id<>?',project.id,record.id).map(unpack)
     if(record.type==='folder'&&siblings.some(x=>x.data.folder===record.id)) bad(409,'Leere den Ordner vor dem Löschen.')
     for(const item of siblings){
       const data=item.data
       if(data.target===record.id){run('DELETE FROM records WHERE id=?',item.id);continue}
       let changed=false
+      if(item.type==='sensorDashboard'&&data.nodes.some(node=>node.dataset===record.id)){
+        data.nodes=data.nodes.map(node=>node.dataset===record.id?{...node,dataset:''}:node)
+        changed=true
+      }
       for(const key of ['links','dependencies']) if(data[key]?.includes(record.id)) {data[key]=data[key].filter(id=>id!==record.id);changed=true}
       for(const key of ['milestone','phase','program']) if(data[key]===record.id){data[key]='';changed=true}
       for(const block of data.blocks||[]) if(block.file===record.id){block.file='';changed=true}
@@ -776,8 +841,170 @@ app.get('/api/projects/:pid/records/:id/versions/:version',projectRoute,recordRo
 })
 function upload(req,res,next){
   writable(req.project)
-  multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:2}}).single('file')(req,res,next)
+  multer({storage:multer.memoryStorage(),limits:{fileSize:uploadMB()*1024*1024,files:1,fields:3}}).single('file')(req,res,next)
 }
+const projectApps='/api/projects/:pid/apps'
+const appMetadata="id,title,filename,CASE WHEN web_url IS NULL THEN kind ELSE 'link' END AS kind,web_url,visible,browser,length(bytes) AS size,thumbnail IS NOT NULL AS has_thumbnail"
+const appAccess=`((project_id=? AND (? OR visible=1)) OR EXISTS (
+  SELECT 1 FROM project_app_shares s WHERE s.app_id=project_apps.id AND s.project_id=?
+))`
+function visibleApp(req,extra=''){
+  const pid=req.project.id
+  const item=get('SELECT '+appMetadata+extra+' FROM project_apps WHERE id=? AND '+appAccess,
+    req.params.appId,pid,req.user.role==='student'?0:1,pid)
+  if(!item)bad(404,'App nicht gefunden.')
+  return item
+}
+app.get(projectApps,projectRoute,(req,res)=>{
+  const pid=req.project.id
+  const canManage=req.user.role!=='student'
+  const items=all('SELECT '+appMetadata+',project_id FROM project_apps WHERE '+appAccess+' ORDER BY title,id',pid,canManage?1:0,pid)
+  res.json(items.map(({project_id,...item})=>({
+    ...item,managed:canManage&&project_id===pid,
+    ...(canManage&&project_id===pid?{shares:all(`SELECT s.project_id FROM project_app_shares s
+      JOIN members m ON m.project_id=s.project_id WHERE s.app_id=? AND m.user_id=?`,item.id,req.user.id).map(row=>row.project_id)}:{})
+  })))
+})
+const thumbnailSignatures={png:'89504e470d0a1a0a',jpeg:'ffd8ff',gif:'47494638',webp:'52494646'}
+function embeddedThumbnail(html){
+  const images=html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(["'])(data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+))\1/gi)
+  for(const [, ,source,type,data] of images){
+    if(data.length>350000)continue
+    const bytes=Buffer.from(data,'base64')
+    const kind=type.toLowerCase(), signature=thumbnailSignatures[kind]
+    if(bytes.subarray(0,8).toString('hex').startsWith(signature)&&
+      (kind!=='webp'||bytes.subarray(8,12).toString()==='WEBP'))return source
+  }
+  return null
+}
+const validThumbnail=value=>typeof value==='string'&&value.length<=350000&&
+  /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)
+function toolWebAddress(raw){
+  const value=typeof raw==='string'?raw.trim():''
+  const target=URL.parse(value)
+  if(value.length>2048||!target||!['https:','http:'].includes(target.protocol)||target.username||target.password)
+    bad(400,'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Anmeldedaten ein.')
+  return target
+}
+function toolFile(file){
+  if(!file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
+  const filename=string(file.originalname,240)
+  const kind=/\.html?$/i.test(filename)?'html':/\.zip$/i.test(filename)?'zip':''
+  const bytes=file.buffer
+  if(!kind||kind==='zip'&&!['504b0304','504b0506'].includes(bytes.subarray(0,4).toString('hex')))bad(400,'Unterstützt werden HTML-Dateien und ZIP-Archive.')
+  return {filename,kind,bytes}
+}
+app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
+  const supplied=req.body.thumbnail
+  if(supplied!==undefined&&!validThumbnail(supplied))bad(400,'Das Vorschaubild ist ungültig.')
+  const id=randomUUID()
+  const title=string(req.body.title,160)
+  if(req.body.webUrl!==undefined){
+    if(req.file)bad(400,'Wähle einen Weblink oder eine Datei.')
+    const target=toolWebAddress(req.body.webUrl)
+    run("INSERT INTO project_apps(id,project_id,title,filename,kind,bytes,thumbnail,web_url) VALUES(?,?,?,'','html',?,?,?)",
+      id,req.project.id,title||target.hostname,Buffer.alloc(0),supplied??null,target.href)
+  }else{
+    const {filename,kind,bytes}=toolFile(req.file)
+    const thumbnail=supplied??(kind==='html'?embeddedThumbnail(bytes.toString('utf8')):null)
+    run('INSERT INTO project_apps(id,project_id,title,filename,kind,browser,bytes,thumbnail) VALUES(?,?,?,?,?,?,?,?)',
+      id,req.project.id,title||filename,filename,kind,kind==='html'?1:0,bytes,thumbnail)
+  }
+  res.status(201).json({id})
+})
+app.put(projectApps+'/:appId',teacher,projectRoute,upload,(req,res)=>{
+  const item=get('SELECT id,title,kind,web_url FROM project_apps WHERE id=? AND project_id=?',req.params.appId,req.project.id)
+  if(!item)bad(404,'Tool nicht gefunden.')
+  const thumbnail=req.body.thumbnail
+  if(thumbnail!==undefined&&!validThumbnail(thumbnail))bad(400,'Das Vorschaubild ist ungültig.')
+  const title=string(req.body.title,160)||item.title
+  transaction(()=>{
+    if(item.web_url){
+      if(req.file)bad(400,'Ein Weblink kann nur durch eine Webadresse ersetzt werden.')
+      const target=toolWebAddress(req.body.webUrl??item.web_url)
+      run('UPDATE project_apps SET web_url=? WHERE id=?',target.href,item.id)
+    }else if(req.file){
+      const {filename,kind,bytes}=toolFile(req.file)
+      if(kind!==item.kind)bad(400,'Die neue Datei muss denselben Dateityp haben.')
+      run('UPDATE project_apps SET filename=?,bytes=? WHERE id=?',filename,bytes,item.id)
+    }else if(req.body.webUrl!==undefined)bad(400,'Dieses Tool erwartet eine Datei.')
+    run('UPDATE project_apps SET title=?,thumbnail=COALESCE(?,thumbnail) WHERE id=?',title,thumbnail??null,item.id)
+  })
+  res.json({ok:true})
+})
+app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  const item=get('SELECT id,kind,web_url FROM project_apps WHERE project_id=? AND id=?',req.project.id,req.params.appId)
+  if(!item)bad(404,'App nicht gefunden.')
+  const {visible,browser,share}=req.body||{}
+  if(typeof visible!=='boolean'||typeof browser!=='boolean')bad(400,'Die Freigabe ist ungültig.')
+  transaction(()=>{
+    if(share!==undefined){
+      if(typeof share?.projectId!=='string'||share.projectId===req.project.id||typeof share.enabled!=='boolean')bad(400,'Wähle ein anderes Projekt.')
+      const target=projectAccess(share.projectId,req.user)
+      if(share.enabled){
+        writable(target)
+        run('INSERT OR IGNORE INTO project_app_shares VALUES(?,?)',item.id,target.id)
+      }else run('DELETE FROM project_app_shares WHERE app_id=? AND project_id=?',item.id,target.id)
+    }
+    run('UPDATE project_apps SET visible=?,browser=? WHERE id=?',visible?1:0,item.kind==='html'&&!item.web_url&&browser?1:0,item.id)
+  })
+  res.json({ok:true})
+})
+app.get(projectApps+'/:appId/thumbnail',projectRoute,(req,res)=>{
+  const item=visibleApp(req,',thumbnail')
+  if(!item.thumbnail)bad(404,'Kein Vorschaubild vorhanden.')
+  const [header,data]=item.thumbnail.split(',',2)
+  res.type(header.slice(5,header.indexOf(';'))).send(Buffer.from(data,'base64'))
+})
+app.put(projectApps+'/:appId/thumbnail',teacher,projectRoute,(req,res)=>{
+  writable(req.project)
+  const thumbnail=req.body?.thumbnail
+  if(!validThumbnail(thumbnail))bad(400,'Das Vorschaubild ist ungültig.')
+  const changed=run("UPDATE project_apps SET thumbnail=? WHERE id=? AND project_id=? AND kind='html' AND web_url IS NULL",
+    thumbnail,req.params.appId,req.project.id)
+  if(!changed.changes)bad(404,'App nicht gefunden.')
+  res.json({ok:true})
+})
+app.get(projectApps+'/:appId/download',projectRoute,(req,res)=>{
+  const item=visibleApp(req,',bytes')
+  if(item.web_url)bad(404,'Für dieses Tool gibt es keine Download-Datei.')
+  res.attachment(item.filename).type('application/octet-stream').send(Buffer.from(item.bytes))
+})
+const thumbnailRenderer=readFileSync(createRequire(import.meta.url).resolve('html-to-image/dist/html-to-image.js'),'utf8')
+app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
+  const capture=req.query.capture==='1'
+  if(capture&&req.user.role==='student')bad(403,'Lehrkraftkonto erforderlich.')
+  const item=visibleApp(req,',bytes')
+  if(item.kind!=='html'||!item.browser&&!capture)bad(404,'Die Browseransicht ist nicht verfügbar.')
+  res.set('Content-Security-Policy',"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+  res.set('Referrer-Policy','no-referrer')
+  const nonce=req.query.data
+  if(!capture&&typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce)){
+    const bridge=`<script>
+      if(parent!==window){
+        const channel=new MessageChannel();
+        channel.port1.onmessage=({data})=>window.dispatchEvent(new CustomEvent('jufo:data',{detail:data}));
+        parent.postMessage({type:'jufo:data-ready',nonce:${JSON.stringify(nonce)}},new URL(location.href).origin,[channel.port2]);
+      }
+    </script>`
+    return res.type('html').send(Buffer.concat([Buffer.from(item.bytes),Buffer.from(bridge)]))
+  }
+  if(!capture)return res.type('html').send(Buffer.from(item.bytes))
+  const script=`<script>${thumbnailRenderer}
+</script><script>
+    setTimeout(async () => {
+      let image = '';
+      try {
+        await Promise.race([document.fonts.ready,new Promise(resolve=>setTimeout(resolve,300))]);
+        const root = document.documentElement;
+        image = await htmlToImage.toSvg(root,{width:960,height:540,skipFonts:true});
+      } catch (error) { console.warn('Thumbnail:',String(error)); }
+      parent.postMessage({type:'jufo-app-thumbnail',image}, '*');
+    }, 350);
+  </script>`
+  res.type('html').send(Buffer.concat([Buffer.from(item.bytes),Buffer.from(script)]))
+})
 app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   if(!req.file) bad(400,'Wähle eine Datei aus.')
   const data=sanitize('file',{title:req.file.originalname,folder:req.body.folder},req.project.id), bytes=req.file.buffer
@@ -788,9 +1015,14 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
   else if(magic.startsWith('4749463837')||magic.startsWith('4749463839')) mime='image/gif'
   else if(magic.startsWith('52494646')&&magic.endsWith('57454250')) mime='image/webp'
   else if(magic.startsWith('255044462d')) mime='application/pdf'
+  else if(req.body.measurement!=='1'&&isSQLite(bytes)){
+    if(bytes.length>2*1024*1024)bad(413,'Die SQLite-Datei überschreitet das Größenlimit.')
+    checkSqliteQuota(req.project.id)
+    mime=sqliteMime
+  }
   const asSource=req.body.source==='1'
   if(asSource&&mime!=='application/pdf') bad(400,'Wähle eine gültige PDF-Datei.')
-  Object.assign(data,{size:bytes.length,mime})
+  Object.assign(data,{size:bytes.length,mime,...(req.body.measurement==='1'?{measurement:true}:{})})
   const record=transaction(()=>{
     const result=insertRecord(req.project.id,'file',data,req.user.id)
     run('INSERT INTO blobs VALUES(?,?)',result.id,bytes)
@@ -802,6 +1034,49 @@ app.post('/api/projects/:pid/files',projectRoute,upload,(req,res)=>{
     return entry
   })
   res.status(201).json(record)
+})
+const sqliteMime='application/vnd.sqlite3'
+function isSQLite(bytes){
+  return bytes.length>=512&&bytes.subarray(0,16).equals(Buffer.from('SQLite format 3\0'))
+}
+function checkSqliteQuota(projectId){
+  const count=get("SELECT COUNT(*) AS n FROM records WHERE project_id=? AND type='file' AND json_extract(data,'$.mime')=?",projectId,sqliteMime).n
+  if(count>=15)bad(409,'Das Projekt kann bis zu 15 SQL-Datenbanken enthalten.')
+}
+function uploadSQLite(req,res,next){
+  writable(req.project)
+  multer({storage:multer.memoryStorage(),limits:{fileSize:2*1024*1024,files:1,fields:1}}).single('file')(req,res,next)
+}
+function sqliteUpload(req){
+  if(!req.file||!isSQLite(req.file.buffer))bad(400,'Wähle eine gültige SQLite-Datei.')
+  const filename=string(req.file.originalname,120).replace(/[\\/]/g,'_')
+  if(!filename)bad(400,'Gib der Datenbank einen Dateinamen.')
+  return {bytes:req.file.buffer,data:{title:/\.(?:sqlite3?|db)$/i.test(filename)?filename:filename+'.sqlite',folder:'',mime:sqliteMime,size:req.file.size}}
+}
+app.post('/api/projects/:pid/sql-databases',projectRoute,uploadSQLite,(req,res)=>{
+  const {bytes,data}=sqliteUpload(req)
+  const record=transaction(()=>{
+    checkSqliteQuota(req.project.id)
+    const file=insertRecord(req.project.id,'file',data,req.user.id)
+    run('INSERT INTO blobs VALUES(?,?)',file.id,bytes)
+    note(req.project.id,req.user.id,'Datenbank angelegt',data.title,file.id)
+    return file
+  })
+  res.status(201).json(record)
+})
+app.put('/api/projects/:pid/sql-databases/:id',projectRoute,uploadSQLite,recordRoute,(req,res)=>{
+  const {record,project,user}=req
+  if(record.type!=='file'||record.data.mime!==sqliteMime)bad(404,'Datenbank nicht gefunden.')
+  const {bytes,data}=sqliteUpload(req)
+  if(Number(req.body.version)!==record.version)bad(409,'Die Datenbank wurde bereits von jemand anderem geändert. Lade deinen Arbeitsstand herunter und öffne dann die aktuelle Projektversion.')
+  const next={...record,data:{...record.data,...data,folder:record.data.folder},version:record.version+1,updated:now()}
+  transaction(()=>{
+    if(!run('UPDATE records SET data=?,version=?,updated=? WHERE id=? AND version=?',JSON.stringify(next.data),next.version,next.updated,record.id,record.version).changes)
+      bad(409,'Die Datenbank wurde zwischenzeitlich geändert.')
+    run('UPDATE blobs SET data=? WHERE record_id=?',bytes,record.id)
+    note(project.id,user.id,'Datenbank gespeichert',data.title,record.id)
+  })
+  res.json(next)
 })
 app.get('/api/projects/:pid/files/:id',projectRoute,recordRoute,(req,res)=>{
   if(req.record.type!=='file') bad(404,'Datei nicht gefunden.')
@@ -914,7 +1189,14 @@ app.get('/api/admin/backup/:name',admin,(req,res)=>{
 app.use('/api',(req,res)=>res.status(404).json({error:'Schnittstelle nicht gefunden.'}))
 const client=resolve('dist')
 if(existsSync(client)){
-  app.use(express.static(client))
+  app.use(express.static(client,{setHeaders(res,path){
+    if(path===join(client,'simulation-runner.html')){
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+    }
+    if(/[/\\]sql-worker-[\w-]+\.js$/.test(path)){
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+    }
+  }}))
   app.get(/.*/,(req,res)=>res.sendFile(join(client,'index.html')))
 }
 app.use((err,req,res,next)=>{

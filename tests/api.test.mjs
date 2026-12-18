@@ -83,6 +83,199 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     assert.equal(presentation.layout,'list')
     const phase=initial.records.find(r=>r.type==='phase')
     const record=(type,data)=>student(p+'/records',{method:'POST',status:201,body:{type,data}})
+    {
+      const {id:sourceId}=await teacher('/projects',{method:'POST',status:201,body:{title:'Importquelle'}})
+      const source='/projects/'+sourceId
+      const sourceInvite=await teacher(source+'/invites',{method:'POST',body:{role:'student'}})
+      await student('/join',{method:'POST',body:{code:sourceInvite.code}})
+      const transfer=source+'/planning-transfer'
+      const send=(path,body,status=200)=>teacher(path,{method:'POST',body,status})
+      const plan={
+        format:'jufo-plan',version:1,planId:'wasserfilter',columns:[{id:'peer-review',label:'Prüfen'}],
+        records:[
+          {id:'messung',type:'task',data:{title:'Filter testen',start:'2027-01-11',end:'2027-01-12',status:'peer-review',phase:'testphase',milestone:'fertig',dependencies:['aufbau'],assignees:['test-student','fehlendes-konto'],checklist:[{text:'Dreimal messen',done:true}]}},
+          {id:'aufbau',type:'task',data:{title:'Messaufbau vorbereiten'}},
+          {id:'testphase',type:'phase',data:{title:'Versuche'}},
+          {id:'fertig',type:'milestone',data:{title:'Messreihe abgeschlossen',date:'2027-01-12',phase:'testphase',done:true}},
+          {id:'termin',type:'event',data:{title:'Besprechung',date:'2027-01-13',time:'15:30',rrule:'FREQ=WEEKLY;COUNT=3',reminder:'15',links:['messung']}}
+        ]
+      }
+      await student(transfer,{status:403})
+      await student(transfer+'/preview',{method:'POST',body:plan,status:403})
+      await outsider(transfer,{status:404})
+      const invalid=structuredClone(plan)
+      invalid.records[1].data.dependencies=['messung']
+      assert.match((await send(transfer+'/preview',invalid,400)).error,/Kreis/)
+      invalid.records[1].data.dependencies=['nicht-im-plan']
+      assert.match((await send(transfer+'/preview',invalid,400)).error,/fehlt/)
+      const preview=await send(transfer+'/preview',plan)
+      assert.deepEqual(preview.counts,{add:5,update:0,same:0})
+      assert.deepEqual(preview.missingAssignees,['fehlendes-konto'])
+      assert.deepEqual(preview.addedColumns,plan.columns)
+      assert.equal((await teacher(source)).records.some(item=>item.data.title==='Filter testen'),false)
+      await send(transfer,{plan,token:'invalid'},409)
+      assert.deepEqual(await send(transfer,{plan,token:preview.token}),preview.counts)
+      assert.deepEqual((await send(transfer+'/preview',plan)).counts,{add:0,update:0,same:5})
+      const exported=await teacher(transfer)
+      const exportedEntry=title=>exported.records.find(row=>row.data.title===title)
+      const task=exportedEntry('Filter testen')
+      const event=exportedEntry('Besprechung')
+      assert.deepEqual(task.data.assignees,['test-student'])
+      assert.deepEqual(task.data.dependencies,[exportedEntry('Messaufbau vorbereiten').id])
+      assert.equal(task.data.milestone,exportedEntry('Messreihe abgeschlossen').id)
+      assert.equal(exportedEntry('Messreihe abgeschlossen').data.done,true)
+      assert.equal(task.data.status,'peer-review')
+      assert.deepEqual(event.data.links,[task.id])
+      assert.equal(event.data.rrule,'FREQ=WEEKLY;COUNT=3')
+      assert.equal(event.data.reminder,'15')
+      const {id:targetId}=await teacher('/projects',{method:'POST',status:201,body:{title:'Importziel'}})
+      const target='/projects/'+targetId+'/planning-transfer'
+      const cross=await send(target+'/preview',exported)
+      assert.equal(cross.counts.add,exported.records.length)
+      await send(target,{plan:exported,token:cross.token})
+      const crossExport=await teacher(target)
+      const crossTask=crossExport.records.find(row=>row.data.title==='Filter testen')
+      assert.notEqual(crossTask.id,task.id)
+      assert.deepEqual(crossTask.data.assignees,[])
+      assert.equal(crossTask.data.phase,crossExport.records.find(row=>row.data.title==='Versuche').id)
+      assert.deepEqual(crossExport.records.find(row=>row.data.title==='Besprechung').data.links,[crossTask.id])
+      assert.equal((await send(target+'/preview',crossExport)).counts.same,crossExport.records.length)
+      const changed=structuredClone(plan)
+      changed.records[0].data.title='Filter erneut testen'
+      const changedPreview=await send(transfer+'/preview',changed)
+      assert.deepEqual(changedPreview.counts,{add:0,update:1,same:4})
+      await send(transfer,{plan:changed,token:changedPreview.token})
+      await send(transfer,{plan:changed,token:changedPreview.token},409)
+      assert.equal((await teacher(transfer)).records.find(row=>row.data.title==='Filter erneut testen').id,task.id)
+    }
+    {
+      const path=p+'/apps'
+      const form=new FormData()
+      const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
+      const html='<h1>Schüler-App</h1><script>document.title="Test"</script><img src="data:image/png;base64,'+png+'">'
+      form.set('file',new Blob([html],{type:'text/html'}),'versuch.html')
+      await student(path,{method:'POST',body:form,status:403})
+      const {id:appId}=await teacher(path,{method:'POST',body:form,status:201})
+      const link=path+'/'+appId
+      assert.deepEqual(await student(path),[])
+      await student(link+'/download',{status:404})
+      await student(link+'/preview',{status:404})
+      await student(link+'/thumbnail',{status:404})
+      await student(link,{method:'PATCH',body:{visible:true,browser:true},status:403})
+      await outsider(link+'/download',{status:404})
+      await teacher(link,{method:'PATCH',body:{visible:true,browser:true}})
+      assert.equal((await student(path))[0].id,appId)
+      assert.equal((await student(path))[0].has_thumbnail,1)
+      const thumbnail=await student(link+'/thumbnail',{raw:true})
+      assert.match(thumbnail.headers.get('content-type'),/^image\/png/)
+      assert.deepEqual(Buffer.from(await thumbnail.arrayBuffer()),Buffer.from(png,'base64'))
+      const preview=await student(link+'/preview',{raw:true})
+      assert.match(preview.headers.get('content-security-policy'),/^sandbox allow-scripts;/)
+      assert.equal(await preview.text(),html)
+      const download=await student(link+'/download',{raw:true})
+      assert.match(download.headers.get('content-disposition'),/^attachment/)
+      assert.equal(await download.text(),html)
+      await teacher(link,{method:'PATCH',body:{visible:true,browser:false}})
+      await student(link+'/preview',{status:404})
+      await student(link+'/download',{raw:true})
+      await teacher(link,{method:'PATCH',body:{visible:false,browser:false}})
+      await student(link+'/download',{status:404})
+      const {id:secondId}=await teacher('/projects',{method:'POST',status:201,body:{title:'Zweites App-Projekt'}})
+      const second='/projects/'+secondId
+      const {code:secondCode}=await teacher(second+'/invites',{method:'POST',body:{role:'student'}})
+      await student('/join',{method:'POST',body:{code:secondCode}})
+      const {id:privateId}=await outsider('/projects',{method:'POST',status:201,body:{title:'Fremdes App-Projekt'}})
+      const grant=(projectId,enabled,status=200)=>teacher(link,{method:'PATCH',status,body:{visible:false,browser:true,share:{projectId,enabled}}})
+      const secondLink=second+'/apps/'+appId
+      await grant(privateId,true,404)
+      await student(secondLink+'/download',{status:404})
+      await grant(secondId,true)
+      assert.equal((await student(second+'/apps'))[0].id,appId)
+      assert.deepEqual(await student(path),[])
+      assert.equal(await (await student(secondLink+'/preview',{raw:true})).text(),html)
+      await teacher(secondLink,{method:'PATCH',body:{visible:true,browser:true},status:404})
+      const replacement=new FormData()
+      replacement.set('title','Überarbeiteter Versuch')
+      replacement.set('file',new Blob(['<h1>Version 2</h1>']),'version2.html')
+      await student(link,{method:'PUT',body:replacement,status:403})
+      await teacher(secondLink,{method:'PUT',body:replacement,status:404})
+      await teacher(link,{method:'PUT',body:replacement})
+      assert.equal((await student(second+'/apps'))[0].title,'Überarbeiteter Versuch')
+      assert.equal((await student(second+'/apps'))[0].has_thumbnail,1)
+      assert.equal(await (await student(secondLink+'/preview',{raw:true})).text(),'<h1>Version 2</h1>')
+      await grant(secondId,false)
+      await student(secondLink+'/download',{status:404})
+      const web=new FormData()
+      web.set('webUrl','javascript:alert(1)')
+      await teacher(path,{method:'POST',body:web,status:400})
+      web.set('webUrl','https://user:pw@example.org/')
+      await teacher(path,{method:'POST',body:web,status:400})
+      web.set('webUrl','https://example.org/versuch')
+      await student(path,{method:'POST',body:web,status:403})
+      const {id:webId}=await teacher(path,{method:'POST',body:web,status:201})
+      const webPath=path+'/'+webId
+      assert.equal((await student(path)).some(app=>app.id===webId),false)
+      await teacher(webPath,{method:'PATCH',body:{visible:true,browser:true}})
+      const webApp=(await student(path)).find(app=>app.id===webId)
+      assert.equal(webApp.kind,'link')
+      assert.equal(webApp.web_url,'https://example.org/versuch')
+      assert.equal(webApp.browser,0)
+      await student(webPath+'/download',{status:404})
+      await student(webPath+'/preview',{status:404})
+      web.set('webUrl','https://example.org/version2')
+      await teacher(webPath,{method:'PUT',body:web})
+      assert.equal((await student(path)).find(app=>app.id===webId).web_url,'https://example.org/version2')
+      await teacher(webPath,{method:'PATCH',body:{visible:false,browser:false}})
+      const zip=new FormData()
+      zip.set('file',new Blob([Buffer.from('504b0506000000000000000000000000000000000000','hex')]),'projekt.zip')
+      const archive=await teacher(path,{method:'POST',body:zip,status:201})
+      await teacher(path+'/'+archive.id,{method:'PATCH',body:{visible:true,browser:true}})
+      assert.equal((await student(path))[0].kind,'zip')
+      await student(path+'/'+archive.id+'/preview',{status:404})
+    }
+    {
+      const raw=new FormData()
+      const bytes=Buffer.from([0,10,128,255])
+      raw.set('measurement','1')
+      raw.set('file',new Blob([bytes]),'sensorformat.unbekannt')
+      const uploaded=await student(p+'/files',{method:'POST',body:raw,status:201})
+      assert.equal(uploaded.data.measurement,true)
+      const download=await student(p+'/files/'+uploaded.id,{raw:true})
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes)
+    }
+    const sqlitePath=join(folder,'test.db')
+    const localDb=new DatabaseSync(sqlitePath)
+    localDb.exec('CREATE TABLE messungen(wert REAL); INSERT INTO messungen VALUES (22.5)')
+    localDb.close()
+    const sqlite=await readFile(sqlitePath)
+    function dbUpload(bytes,version){
+      const form=new FormData()
+      form.append('file',new Blob([bytes]),'Experiment.sqlite')
+      if(version)form.append('version',String(version))
+      return form
+    }
+    await outsider(p+'/sql-databases',{method:'POST',status:404,body:dbUpload(sqlite)})
+    await student(p+'/sql-databases',{method:'POST',status:400,body:dbUpload('Daten ohne SQLite-Format')})
+    const savedDatabase=await student(p+'/sql-databases',{method:'POST',status:201,body:dbUpload(sqlite)})
+    const dbPath=p+'/sql-databases/'+savedDatabase.id
+    const savedAgain=await teacher(dbPath,{method:'PUT',body:dbUpload(sqlite,savedDatabase.version)})
+    assert.equal(savedAgain.version,savedDatabase.version+1)
+    await student(dbPath,{method:'PUT',status:409,body:dbUpload(sqlite,savedDatabase.version)})
+    const databaseResponse=await student(p+'/files/'+savedDatabase.id,{raw:true})
+    assert.deepEqual(Buffer.from(await databaseResponse.arrayBuffer()),sqlite)
+    await outsider(p+'/files/'+savedDatabase.id,{status:404})
+    await student(p+'/records/'+savedDatabase.id,{method:'DELETE',body:{version:savedAgain.version}})
+    const probe=await record('dataset',{title:'Dashboard-Messreihe',columns:[{name:'Zeit'}]})
+    const graph=[{id:'quelle',kind:'dataset',dataset:probe.id},{id:'mittel',kind:'average',input:'quelle'},{id:'wert',kind:'value',input:'mittel'}]
+    await student(p+'/records',{method:'POST',status:400,body:{type:'sensorDashboard',data:{title:'Zirkular',nodes:[{id:'a',kind:'average',input:'b'},{id:'b',kind:'scale',input:'a'}]}}})
+    await student(p+'/records',{method:'POST',status:400,body:{type:'sensorDashboard',data:{title:'Fremde Reihe',nodes:[{id:'a',kind:'dataset',dataset:'fremd'}]}}})
+    const dashboard=await record('sensorDashboard',{title:'Verlauf',nodes:graph})
+    assert.deepEqual(dashboard.data.links,[probe.id])
+    await student(p+'/records/'+probe.id,{method:'DELETE',body:{version:probe.version}})
+    const withoutSource=(await student(p)).records.find(candidate=>candidate.id===dashboard.id)
+    assert.equal(withoutSource.data.nodes[0].dataset,'')
+    assert.deepEqual(withoutSource.data.links,[])
+    await student(p+'/records/'+dashboard.id,{method:'DELETE',body:{version:withoutSource.version}})
     const milestone=await record('milestone',{title:'Probemessung',date:'2027-01-08',phase:phase.id})
     const task=await record('task',{title:'Auswertung',assignees:[s.id,t.id],status:'open',start:'2027-01-03',end:'2027-01-08',phase:phase.id,milestone:milestone.id})
     const ctl=new AbortController()
@@ -180,7 +373,13 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
       {name:'Standort',kind:'text',repeat:true}
     ]
     await student(p+'/records',{method:'POST',status:400,body:{type:'dataset',data:{title:'Ungültig',columns,rows:[['an','Blau','Schulhof']]}}})
-    const typed=await record('dataset',{title:'Vergleichsmessung',columns,rows:[['an','1,5','Schulhof']],links:[experiment.id]})
+    const protocol=[
+      {type:'table',title:'Messwerte',lines:8},
+      {type:'diagram',title:'Helligkeit',x:'index',y:'1'},
+      {type:'text',title:'Beobachtung',lines:4,hint:'Wetter',text:'Bewölkt'}
+    ]
+    const typed=await record('dataset',{title:'Vergleichsmessung',columns,rows:[['an','1,5','Schulhof']],links:[experiment.id],protocol})
+    assert.deepEqual(typed.data.protocol,protocol)
     assert.equal(typed.data.columns[1].uncertainty,'0,1')
     assert.equal(typed.data.columns[2].repeat,true)
     assert.equal(equipment.data.pins[0].to,'GPIO 21')

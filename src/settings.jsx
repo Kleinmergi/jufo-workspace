@@ -69,7 +69,7 @@ export function ProjectForm({project,close,complete,mode}){
     </form>
   </Modal>
 }
-export function ProjectMenu({project,close,complete,edit,notify}){
+export function ProjectMenu({project,close,complete,edit,notify,transfer}){
   const [name,setName]=useState(''),[tab,setTab]=useState(''),[structureOnly,setStructureOnly]=useState(false)
   const a=useAsync(), path='/projects/'+project.id
   function mutate(fn){a.run(async()=>{const result=await fn();await complete(result?.id);close()})}
@@ -79,6 +79,7 @@ export function ProjectMenu({project,close,complete,edit,notify}){
     <button className="btn" onClick={()=>setTab(tab==='template'?'':'template')}><Save size={16}/> Als Vorlage speichern</button>
     {tab&&<form className="form" onSubmit={e=>{e.preventDefault();mutate(async()=>{const result=await api(path+'/'+tab,{method:'POST',body:tab==='copy'?{title:name,structureOnly}:{name}});if(tab==='template')notify('Vorlage gespeichert.');return result})}}><Field label={tab==='copy'?'Titel für die Kopie':'Name der Vorlage'} value={name} onChange={setName} required/>{tab==='copy'&&<Field label="Nur Planungsstruktur übernehmen" type="checkbox" value={structureOnly} onChange={setStructureOnly}/>}<button className="btn primary" disabled={a.busy}>Speichern</button></form>}
     <button className="btn" onClick={()=>{if(project.data.archived||window.confirm('Projekt archivieren und für Bearbeitung sperren?'))mutate(()=>api(path,{method:'PUT',body:{...project.data,version:project.version,archived:!project.data.archived}}))}}><Archive size={16}/>{project.data.archived?'Archivierung aufheben':'Projekt archivieren'}</button>
+    {transfer&&<button className="btn" onClick={transfer}>Planung importieren und exportieren</button>}
     <a className="btn" href={'/api'+path+'/export'}><Download size={16}/> Projektdaten als ZIP exportieren</a>
     {a.error&&<p className="error" role="alert">{a.error}</p>}
   </div></Modal>
