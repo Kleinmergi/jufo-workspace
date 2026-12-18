@@ -8,12 +8,12 @@ export default function ProjectApps({projects,user}){
     <Heading title="Schüler-Apps" subtitle="Entwickelte Apps aus deinen Jugend-forscht-Projekten."/>
     {project?<div className="form">
       <Field label="Projekt" options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>
-      <AppList key={project.id} project={project} manage={user.role!=='student'&&!project.data.archived}/>
+      <AppList key={project.id} project={project} projects={projects} manage={user.role!=='student'&&!project.data.archived}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
 }
 
-function AppList({project,manage}){
+function AppList({project,projects,manage}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [preview,setPreview]=useState(null)
   const [busy,setBusy]=useState(false), [error,setError]=useState('')
@@ -46,17 +46,23 @@ function AppList({project,manage}){
     {apps===null?<Spinner/>:apps.length===0?<Empty>Für dieses Projekt sind hier noch keine Apps verfügbar.</Empty>:
       <div className="toolbox-grid">{apps.map(item=>{
         const url='/api'+path+'/'+item.id
-        const update=(visible,browser)=>mutate(()=>api(path+'/'+item.id,{method:'PATCH',body:{visible,browser}}))
+        const update=(visible,browser,share)=>mutate(()=>api(path+'/'+item.id,{method:'PATCH',body:{visible,browser,share}}))
         return <article className="panel toolbox-card" key={item.id}>
           <h3>{item.title}</h3>
-          <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{manage?(item.visible?' · Freigegeben':' · Entwurf'):''}</p>
+          <p>{item.kind.toUpperCase()} · {fileSize(item.size)}{manage?(item.managed?(item.visible?' · In diesem Projekt freigegeben':' · In diesem Projekt ausgeblendet'):' · Aus anderem Projekt freigegeben'):''}</p>
           <div className="actions">
             {item.browser===1&&<button className="btn primary" onClick={()=>setPreview({title:item.title,url:url+'/preview'})}>Im Browser öffnen</button>}
             <a className="btn" href={url+'/download'}>Herunterladen</a>
           </div>
-          {manage&&<>
-            <Field label="Für Schüler im Projekt freigeben" type="checkbox" value={item.visible} disabled={busy} onChange={value=>update(value,!!item.browser)}/>
+          {manage&&item.managed&&<>
+            <Field label="Für Schüler dieses Projekts freigeben" type="checkbox" value={item.visible} disabled={busy} onChange={value=>update(value,!!item.browser)}/>
             {item.kind==='html'&&<Field label="Im Browser ausführbar" type="checkbox" value={item.browser} disabled={busy} onChange={value=>update(!!item.visible,value)}/>}
+            {projects.some(target=>target.id!==project.id)&&<details>
+              <summary>Weitere Projekte auswählen</summary>
+              {projects.filter(target=>target.id!==project.id).map(target=><Field key={target.id} label={target.data.title} type="checkbox"
+                value={item.shares.includes(target.id)} disabled={busy||target.data.archived&&!item.shares.includes(target.id)}
+                onChange={enabled=>update(!!item.visible,!!item.browser,{projectId:target.id,enabled})}/>)}
+            </details>}
           </>}
         </article>
       })}</div>}

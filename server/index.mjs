@@ -828,13 +828,25 @@ function upload(req,res,next){
 }
 const projectApps='/api/projects/:pid/apps'
 const appMetadata='id,title,filename,kind,visible,browser,length(bytes) AS size'
+const appAccess=`((project_id=? AND (? OR visible=1)) OR EXISTS (
+  SELECT 1 FROM project_app_shares s WHERE s.app_id=project_apps.id AND s.project_id=?
+))`
 function visibleApp(req,includeBytes=false){
-  const item=get('SELECT '+appMetadata+(includeBytes?',bytes':'')+' FROM project_apps WHERE project_id=? AND id=?',req.project.id,req.params.appId)
-  if(!item||req.user.role==='student'&&!item.visible)bad(404,'App nicht gefunden.')
+  const pid=req.project.id
+  const item=get('SELECT '+appMetadata+(includeBytes?',bytes':'')+' FROM project_apps WHERE id=? AND '+appAccess,
+    req.params.appId,pid,req.user.role==='student'?0:1,pid)
+  if(!item)bad(404,'App nicht gefunden.')
   return item
 }
 app.get(projectApps,projectRoute,(req,res)=>{
-  res.json(all('SELECT '+appMetadata+' FROM project_apps WHERE project_id=? AND (? OR visible=1) ORDER BY title,id',req.project.id,req.user.role==='student'?0:1))
+  const pid=req.project.id
+  const canManage=req.user.role!=='student'
+  const items=all('SELECT '+appMetadata+',project_id FROM project_apps WHERE '+appAccess+' ORDER BY title,id',pid,canManage?1:0,pid)
+  res.json(items.map(({project_id,...item})=>({
+    ...item,managed:canManage&&project_id===pid,
+    ...(canManage&&project_id===pid?{shares:all(`SELECT s.project_id FROM project_app_shares s
+      JOIN members m ON m.project_id=s.project_id WHERE s.app_id=? AND m.user_id=?`,item.id,req.user.id).map(row=>row.project_id)}:{})
+  })))
 })
 app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
   if(!req.file?.size)bad(400,'Wähle eine HTML- oder ZIP-Datei aus.')
@@ -850,9 +862,21 @@ app.post(projectApps,teacher,projectRoute,upload,(req,res)=>{
 })
 app.patch(projectApps+'/:appId',teacher,projectRoute,(req,res)=>{
   writable(req.project)
-  const item=visibleApp(req)
-  if(typeof req.body?.visible!=='boolean'||typeof req.body?.browser!=='boolean')bad(400,'Die Freigabe ist ungültig.')
-  run('UPDATE project_apps SET visible=?,browser=? WHERE id=?',req.body.visible?1:0,item.kind==='html'&&req.body.browser?1:0,item.id)
+  const item=get('SELECT id,kind FROM project_apps WHERE project_id=? AND id=?',req.project.id,req.params.appId)
+  if(!item)bad(404,'App nicht gefunden.')
+  const {visible,browser,share}=req.body||{}
+  if(typeof visible!=='boolean'||typeof browser!=='boolean')bad(400,'Die Freigabe ist ungültig.')
+  transaction(()=>{
+    if(share!==undefined){
+      if(typeof share?.projectId!=='string'||share.projectId===req.project.id||typeof share.enabled!=='boolean')bad(400,'Wähle ein anderes Projekt.')
+      const target=projectAccess(share.projectId,req.user)
+      if(share.enabled){
+        writable(target)
+        run('INSERT OR IGNORE INTO project_app_shares VALUES(?,?)',item.id,target.id)
+      }else run('DELETE FROM project_app_shares WHERE app_id=? AND project_id=?',item.id,target.id)
+    }
+    run('UPDATE project_apps SET visible=?,browser=? WHERE id=?',visible?1:0,item.kind==='html'&&browser?1:0,item.id)
+  })
   res.json({ok:true})
 })
 app.get(projectApps+'/:appId/download',projectRoute,(req,res)=>{
