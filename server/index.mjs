@@ -1114,21 +1114,10 @@ app.get('/api/projects/:pid/journal-export',projectRoute,(req,res)=>{
   files['Versionen-und-Verknuepfungen.json']=strToU8(JSON.stringify({entries,revisions},null,2))
   res.attachment('JuFo-Forschungstagebuch.zip').send(Buffer.from(zipSync(files,{level:1})))
 })
-app.get('/api/projects/:pid/export',teacher,projectRoute,(req,res)=>{
-  const {project}=req
-  const records=all('SELECT * FROM records WHERE project_id=?',project.id).map(unpack)
-  const projectTools=all('SELECT id,title,filename,kind,browser,visible,web_url,length(bytes) AS size FROM project_apps WHERE project_id=? ORDER BY title,id',project.id)
-  const bytes=records.filter(r=>r.type==='file').reduce((sum,r)=>sum+r.data.size,0)+projectTools.reduce((sum,tool)=>sum+tool.size,0)
-  if(bytes>150*1024*1024) bad(413,'Für einen ZIP-Export sind maximal 150 MB an Anhängen möglich. Größere Dateien kannst du einzeln herunterladen.')
-  const revisions=all('SELECT v.* FROM revisions v JOIN records r ON r.id=v.record_id WHERE r.project_id=?',project.id).map(unpack)
-  const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=?',project.id)
-  const activity=all('SELECT * FROM activity WHERE project_id=? ORDER BY seq',project.id)
-  const files={'projekt.json':strToU8(JSON.stringify({project,records,revisions,members,activity},null,2))}
-  for(const record of records.filter(record=>record.type==='code'))files['code/'+record.data.title]=strToU8(record.data.content)
-  for(const r of records.filter(r=>r.type==='file')){
-    const blob=get('SELECT data FROM blobs WHERE record_id=?',r.id)
-    if(blob) files['dateien/'+r.id+'/'+r.data.title.replace(/[\\/\u0000-\u001f]/g,'_').replace(/^\.+/,'_')]=blob.data
-  }
+function toolsForExport(projectId){
+  return all('SELECT id,title,filename,kind,browser,visible,web_url,length(bytes) AS size FROM project_apps WHERE project_id=? ORDER BY title,id',projectId)
+}
+function appendProjectTools(files,projectTools){
   if(projectTools.length){
     files['tools/tools.json']=strToU8(JSON.stringify(projectTools,null,2))
     for(const tool of projectTools){
@@ -1140,6 +1129,33 @@ app.get('/api/projects/:pid/export',teacher,projectRoute,(req,res)=>{
       }
     }
   }
+}
+app.get(projectApps+'/export',teacher,projectRoute,(req,res)=>{
+  const projectTools=toolsForExport(req.project.id)
+  if(projectTools.reduce((sum,tool)=>sum+tool.size,0)>150*1024*1024)
+    bad(413,'Tool-Dateien über 150 MB bitte einzeln herunterladen.')
+  const files={}
+  appendProjectTools(files,projectTools)
+  if(!projectTools.length)files['tools/tools.json']=strToU8('[]')
+  res.type('application/zip').attachment('JuFo-Projekt-Tools.zip').send(Buffer.from(zipSync(files,{level:1})))
+})
+
+app.get('/api/projects/:pid/export',teacher,projectRoute,(req,res)=>{
+  const {project}=req
+  const records=all('SELECT * FROM records WHERE project_id=?',project.id).map(unpack)
+  const projectTools=toolsForExport(project.id)
+  const bytes=records.filter(r=>r.type==='file').reduce((sum,r)=>sum+r.data.size,0)+projectTools.reduce((sum,tool)=>sum+tool.size,0)
+  if(bytes>150*1024*1024) bad(413,'Für einen ZIP-Export sind maximal 150 MB an Anhängen möglich. Größere Dateien kannst du einzeln herunterladen.')
+  const revisions=all('SELECT v.* FROM revisions v JOIN records r ON r.id=v.record_id WHERE r.project_id=?',project.id).map(unpack)
+  const members=all('SELECT u.id,u.name,u.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=?',project.id)
+  const activity=all('SELECT * FROM activity WHERE project_id=? ORDER BY seq',project.id)
+  const files={'projekt.json':strToU8(JSON.stringify({project,records,revisions,members,activity},null,2))}
+  for(const record of records.filter(record=>record.type==='code'))files['code/'+record.data.title]=strToU8(record.data.content)
+  for(const r of records.filter(r=>r.type==='file')){
+    const blob=get('SELECT data FROM blobs WHERE record_id=?',r.id)
+    if(blob) files['dateien/'+r.id+'/'+r.data.title.replace(/[\\/\u0000-\u001f]/g,'_').replace(/^\.+/,'_')]=blob.data
+  }
+  appendProjectTools(files,projectTools)
   res.attachment('JuFo-Projektexport.zip').send(Buffer.from(zipSync(files,{level:1})))
 })
 

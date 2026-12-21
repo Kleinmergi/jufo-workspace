@@ -228,6 +228,7 @@ function AppList({project,projects,teacher,view,dataSources}){
   }
   return <div className="form">
     <div className="form project-tool-list" hidden={!!mainTool}>
+    {teacher&&<div className="actions"><a className="btn" href={'/api'+path+'/export'}><Download size={16}/> Eigene Tools dieses Projekts als ZIP</a></div>}
     {teacher&&view==='apps'&&!project.data.archived&&<form className="panel form" onSubmit={upload}>
       <label className="field"><span>Titel (optional)</span><input name="title" maxLength={160} disabled={busy}/></label>
       <Field label="Tool-Typ" value={uploadKind} onChange={setUploadKind} options={ [['file','HTML- oder ZIP-Datei'],['link','Weblink']] } disabled={busy}/>
