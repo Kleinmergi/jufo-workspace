@@ -5,7 +5,7 @@ import { ChartNoAxesCombined, Download, Plus, Trash2, Upload } from 'lucide-reac
 import { Empty, Field, Heading, IconButton, Modal, NewButton, Panel, download, number, useAsync } from './shared'
 
 import { numeric } from '../server/measurement-schema.mjs'
-import { MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
+import { DeleteMeasurement, MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
 import { calculus, summarize, histogram } from './measurement-analysis.mjs'
 import { measurementColumns, measurementFiles, readMeasurements } from './measurement-import.mjs'
 import MeasurementParser from './measurement-parser'
@@ -294,7 +294,7 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
     {record&&<RecordHistory project={view.project} record={record} onRestore={user.role!=='student'?async()=>{await refresh();close()}:null}/>}
   </Modal>
 }
-export function Measurements({view,edit,upload}){
+export function Measurements({view,edit,upload,remove,notify}){
   const rows=view.records.filter(r=>r.type==='dataset')
   const files=view.records.filter(r=>r.type==='file'&&r.data.measurement)
   const [parser,setParser]=useState(null), [conversion,setConversion]=useState('')
@@ -340,6 +340,6 @@ export function Measurements({view,edit,upload}){
       openData(parser,{title:parser.data.title,columns:measurementColumns(result.columns,result.rows),rows:result.rows})
       setParser(null)
     }}/>}
-    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button>{r.data.protocol&&<button className="btn" onClick={()=>edit('dataset',r,{mode:'Protokoll'})}>Protokoll öffnen</button>}</div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder lade eine Rohdatei hoch.</Empty>}
+    {rows.length?<div className="collection-grid">{rows.map(r=><Panel key={r.id} title={r.data.title} icon={ChartNoAxesCombined}><p className="muted">{r.data.rows.length} Zeilen · {r.data.columns.map(label).join(' · ')}</p><div className="actions"><button className="btn" onClick={()=>edit('dataset',r)}>Messreihe öffnen</button><button className="btn" onClick={()=>edit('dataset',r,{mode:'Diagramm'})}>Auswerten</button>{r.data.protocol&&<button className="btn" onClick={()=>edit('dataset',r,{mode:'Protokoll'})}>Protokoll öffnen</button>}{!archived&&<DeleteMeasurement record={r} remove={remove} notify={notify}/>}</div></Panel>)}</div>:<Empty icon={ChartNoAxesCombined}>Lege eine Messreihe an oder lade eine Rohdatei hoch.</Empty>}
   </>
 }

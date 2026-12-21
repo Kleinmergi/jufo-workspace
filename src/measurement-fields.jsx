@@ -1,5 +1,5 @@
 import React from 'react'
-import { Field } from './shared'
+import { Field, useAsync } from './shared'
 import { columnLabel,fieldKinds } from '../server/measurement-schema.mjs'
 
 export function MeasurementField({column,label=columnLabel(column),value,onChange,disabled}){
@@ -51,3 +51,14 @@ export const skyColumns=[
   {name:'Aufnahmedatei',kind:'text'},
   {name:'Himmelshelligkeit',kind:'number',unit:'mag/arcsec²'}
 ]
+
+export function DeleteMeasurement({record,remove,notify}){
+  const action=useAsync()
+  return <>
+    <button className="btn danger" type="button" disabled={action.busy} aria-label={record.data.title+' löschen'} onClick={()=>{
+      if(!window.confirm('Messreihe „'+record.data.title+'“ dauerhaft löschen?'))return
+      action.run(async()=>{await remove(record);notify('Messreihe gelöscht.')})
+    }}>{action.busy?'Wird gelöscht …':'Löschen'}</button>
+    {action.error&&<p className="error" role="alert">{action.error}</p>}
+  </>
+}

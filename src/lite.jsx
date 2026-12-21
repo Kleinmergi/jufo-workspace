@@ -1,4 +1,4 @@
-import { MeasurementField } from './measurement-fields'
+import { DeleteMeasurement, MeasurementField } from './measurement-fields'
 import React,{useState} from 'react'
 import { ProjectPhaseCards } from './project-phases'
 import { ArrowRight, BookOpen, Check, ChartNoAxesCombined, ListTodo, Plus } from 'lucide-react'
@@ -64,14 +64,14 @@ const limit=5000
 const columnLabel=column=>column.unit?column.name+' ('+column.unit+')':column.name
 const emptyRow=columns=>columns.map(()=>'')
 
-export function LiteMeasurements({view,edit}){
+export function LiteMeasurements({view,edit,remove,notify}){
   const archived=view.project.data.archived
   const series=view.records.filter(r=>r.type==='dataset').sort(inOrder('title'))
   return <>
     <Heading title="Messdaten" subtitle="Wähle eine Messreihe, um Werte einzutragen." actions={<NewButton disabled={archived} onClick={()=>edit('dataset')}>Messreihe</NewButton>}/>
-    {series.length?<div className="panel lite-panel">{series.map(record=><button key={record.id} type="button" className="lite-record text-button" onClick={()=>edit('dataset',record)}>
+    {series.length?<div className="panel lite-panel">{series.map(record=><div className="row" key={record.id}><button type="button" className="lite-record text-button" onClick={()=>edit('dataset',record)}>
       <ChartNoAxesCombined size={18}/><span>{record.data.title}<small>{record.data.rows.length} {record.data.rows.length===1?'Messung':'Messungen'}</small></span><ArrowRight size={16}/>
-    </button>)}</div>:<Empty>Hier erscheinen eure Messreihen.</Empty>}
+    </button>{!archived&&<DeleteMeasurement record={record} remove={remove} notify={notify}/>}</div>)}</div>:<Empty>Hier erscheinen eure Messreihen.</Empty>}
   </>
 }
 
