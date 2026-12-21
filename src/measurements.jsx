@@ -332,7 +332,8 @@ export function Measurements({view,edit,upload,remove,notify}){
         <div className="actions">
           <a className="btn" href={url(file)}>Herunterladen</a>
           {!archived&&<><button type="button" className="btn" onClick={()=>convert(file)}>Als Messreihe lesen</button>
-          <button type="button" className="btn" onClick={()=>setParser(file)}>Eigener Parser</button></>}
+          <button type="button" className="btn" onClick={()=>setParser(file)}>Eigener Parser</button>
+          <DeleteMeasurement record={file} remove={remove} notify={notify}/></>}
         </div>
       </div>)}
     </Panel>}
