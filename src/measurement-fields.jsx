@@ -54,10 +54,11 @@ export const skyColumns=[
 
 export function DeleteMeasurement({record,remove,notify}){
   const action=useAsync()
+  const label=record.type==='file'?'Rohdatei':'Messreihe'
   return <>
     <button className="btn danger" type="button" disabled={action.busy} aria-label={record.data.title+' löschen'} onClick={()=>{
-      if(!window.confirm('Messreihe „'+record.data.title+'“ dauerhaft löschen?'))return
-      action.run(async()=>{await remove(record);notify('Messreihe gelöscht.')})
+      if(!window.confirm(label+' „'+record.data.title+'“ dauerhaft löschen?'))return
+      action.run(async()=>{await remove(record);notify(label+' gelöscht.')})
     }}>{action.busy?'Wird gelöscht …':'Löschen'}</button>
     {action.error&&<p className="error" role="alert">{action.error}</p>}
   </>
