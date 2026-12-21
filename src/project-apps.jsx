@@ -1,10 +1,11 @@
 import './toolbox.css'
+import { measurementColumns } from './measurement-import.mjs'
 import { captureToolThumbnail, prepareToolThumbnail } from './tool-thumbnail'
 import { Archive, ArrowUpRight, Download, Link, Maximize, Minimize, Wrench, X } from 'lucide-react'
 import React,{useEffect,useRef,useState} from 'react'
 import { api, Empty, Field, fileSize, Heading, IconButton, Spinner } from './shared'
 
-export default function ProjectApps({projects,user,fixedProject,back,dataSources=[]}){
+export default function ProjectApps({projects,user,fixedProject,back,dataSources=[],importResult}){
   const [selected,setSelected]=useState(''), [view,setView]=useState('apps')
   const teacher=!fixedProject&&user.role!=='student'
   const project=fixedProject||projects.find(item=>item.id===selected)||projects[0]
@@ -17,6 +18,7 @@ export default function ProjectApps({projects,user,fixedProject,back,dataSources
         <li>Vorlage herunterladen und im Browser mit den Beispieldaten ausprobieren.</li>
         <li>Die HTML-Datei im Texteditor öffnen und die Funktion <code>showData</code> anpassen.</li>
         <li>{teacher?'Lade das fertige HTML hier hoch und gib es für das Projekt frei.':'Gib das fertige HTML deiner Projektleitung zum Hochladen und Freigeben.'}</li>
+        <li>Über <code>jufo:export</code> kann das Tool Ergebnisse zur Prüfung als neue Messreihe zurückgeben.</li>
         <li>Das freigegebene Tool im Projektfenster öffnen und unter <strong>Projektdaten übergeben</strong> eine Quelle aus diesem Projekt auswählen.</li>
       </ol>
       <p>Messreihen kommen als Spalten und Zeilen an. CSV, FITS und SQLite kommen als Originalbytes an. Die Vorlage zeigt Textdateien als Vorschau. Für FITS und SQLite kannst du einen passenden Dateiimport ergänzen.</p>
@@ -31,7 +33,7 @@ export default function ProjectApps({projects,user,fixedProject,back,dataSources
         <button type="button" className="btn" aria-pressed={view==='projects'} onClick={()=>setView('projects')}>Projektverwaltung</button>
       </div>}
       {!fixedProject&&<Field label={teacher&&view==='apps'?'Projekt für neue Uploads':'Projekt'} options={projects.map(item=>[item.id,item.data.title])} value={project.id} onChange={setSelected}/>}
-      <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view} dataSources={dataSources}/>
+      <AppList key={project.id} project={project} projects={projects} teacher={teacher} view={view} dataSources={dataSources} importResult={importResult}/>
     </div>:<Empty>Du bist noch keinem Projekt zugeordnet.</Empty>}
   </>
 }
@@ -66,7 +68,23 @@ function OpenOptions({url,open}){
   </details>
 }
 
-function ToolWindow({tool,focus,changeMode,close,hidden,dataSources,project}){
+function resultDraft(value){
+  if(typeof value?.title!=='string'||!value.title.trim()||value.title.length>240||
+    !Array.isArray(value.columns)||!value.columns.length||value.columns.length>48||
+    value.columns.some(column=>typeof column!=='string'||!column.trim()||column.length>100)||
+    !Array.isArray(value.rows)||value.rows.length>5000||
+    value.rows.some(row=>!Array.isArray(row)||row.length!==value.columns.length))
+    throw new Error('Das Tool muss einen Titel, Spaltennamen und gleich lange Datenzeilen liefern.')
+  const rows=value.rows.map(row=>row.map(cell=>{
+    if(cell==null)return ''
+    if(!['string','number','boolean'].includes(typeof cell)||typeof cell==='number'&&!Number.isFinite(cell)||String(cell).length>180)
+      throw new Error('Das Ergebnis enthält einen ungültigen Zellwert.')
+    return String(cell)
+  }))
+  return {title:value.title.trim(),columns:measurementColumns(value.columns,rows),rows}
+}
+
+function ToolWindow({tool,focus,changeMode,close,hidden,dataSources,project,importResult}){
   const element=useRef(),drag=useRef(null)
   const [offset,setOffset]=useState(null)
   const main=tool.mode==='main'
@@ -74,11 +92,17 @@ function ToolWindow({tool,focus,changeMode,close,hidden,dataSources,project}){
   const [nonce]=useState(()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join(''))
   const [sourceId,setSourceId]=useState(''),[connected,setConnected]=useState(false)
   const [sending,setSending]=useState(false),[message,setMessage]=useState('')
+  const [result,setResult]=useState(null),[resultError,setResultError]=useState('')
   useEffect(()=>{
     function connect(event){
       if(event.origin!=='null'||event.source!==frame.current?.contentWindow||
         event.data?.type!=='jufo:data-ready'||event.data.nonce!==nonce||port.current||!event.ports[0])return
       port.current=event.ports[0]
+      port.current.onmessage=({data})=>{
+        if(data?.type!=='jufo:result')return
+        setResult(null);setResultError('')
+        try{setResult(resultDraft(data.result))}catch(error){setResultError(error.message)}
+      }
       setConnected(true)
     }
     window.addEventListener('message',connect)
@@ -137,11 +161,16 @@ function ToolWindow({tool,focus,changeMode,close,hidden,dataSources,project}){
       <button type="button" className="btn" disabled={!connected||!sourceId||sending} onClick={send}>An dieses Tool senden</button>
       {message&&<span role="status"> {message}</span>}
     </details>}
+    {importResult&&(result||resultError)&&<div className="project-tool-data actions" aria-live="polite">
+      {resultError&&<span>{resultError}</span>}
+      {result&&<><span>{result.title} · {result.rows.length} Zeilen</span>
+      <button type="button" className="btn" onClick={()=>importResult(result)}>Als Messreihe prüfen</button></>}
+    </div>}
     <iframe ref={frame} title={tool.title} src={tool.url+'?data='+nonce} sandbox="allow-scripts" referrerPolicy="no-referrer"/>
   </section>
 }
 
-function AppList({project,projects,teacher,view,dataSources}){
+function AppList({project,projects,teacher,view,dataSources,importResult}){
   const path='/projects/'+project.id+'/apps'
   const [apps,setApps]=useState(null), [windows,setWindows]=useState([])
   const [uploadKind,setUploadKind]=useState('file')
@@ -282,7 +311,7 @@ function AppList({project,projects,teacher,view,dataSources}){
         </article>
       })}</div>}
     </div>
-    {windows.map(tool=><ToolWindow key={tool.id} tool={tool} dataSources={dataSources} project={project} hidden={!!mainTool&&mainTool.id!==tool.id}
+    {windows.map(tool=><ToolWindow key={tool.id} tool={tool} dataSources={dataSources} project={project} importResult={importResult} hidden={!!mainTool&&mainTool.id!==tool.id}
       focus={()=>focusTool(tool.id)} changeMode={mode=>openTool(tool,tool.url,mode)}
       close={()=>setWindows(current=>current.filter(item=>item.id!==tool.id))}/>)}
   </div>

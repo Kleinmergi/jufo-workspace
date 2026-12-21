@@ -985,6 +985,9 @@ app.get(projectApps+'/:appId/preview',projectRoute,(req,res)=>{
       if(parent!==window){
         const channel=new MessageChannel();
         channel.port1.onmessage=({data})=>window.dispatchEvent(new CustomEvent('jufo:data',{detail:data}));
+        window.addEventListener('jufo:export',({detail})=>{
+          try{channel.port1.postMessage({type:'jufo:result',result:detail});}catch{}
+        });
         parent.postMessage({type:'jufo:data-ready',nonce:${JSON.stringify(nonce)}},new URL(location.href).origin,[channel.port2]);
       }
     </script>`

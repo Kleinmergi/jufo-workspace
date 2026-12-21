@@ -74,3 +74,5 @@
 .project-tool-data{padding:5px 10px;border-bottom:1px solid var(--frame)}
 .project-tool-data summary{cursor:pointer}
 .project-tool-data[open]>*+*{margin-top:5px}
+
+.project-tool-window:has(.project-tool-data + .project-tool-data){grid-template-rows:auto auto auto minmax(0,1fr)}

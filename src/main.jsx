@@ -241,6 +241,7 @@ function App(){
     const transfer=teacher&&!preview&&!lite?()=>setModal({type:'planning-transfer'}):undefined
     const shared={view:data,user:displayUser,edit,patch,create,upload,refresh,notify,allowedRecord,transfer}
     if(tab==='schueler-apps')content=<ProjectApps key={pid} user={displayUser} fixedProject={data.project}
+      importResult={can('dataset')&&!data.project.data.archived?result=>edit('dataset',null,result):undefined}
       dataSources={data.records.filter(item=>item.type==='dataset'?can('dataset'):
         item.type==='file'&&(item.data.measurement&&can('dataset')||item.data.mime==='application/vnd.sqlite3'&&can('sql')))}
       back={()=>go('overview')}/>

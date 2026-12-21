@@ -16,6 +16,7 @@
   <h1>JuFo-Datenstarter</h1>
   <p>Wähle im JuFo-Toolfenster unter <strong>Projektdaten übergeben</strong> eine Datei oder Messreihe aus.</p>
   <button type="button" id="demo">Mit Beispieldaten testen</button>
+  <button type="button" id="send" disabled>Messreihe an JuFo zurückgeben</button>
   <section>
     <h2 id="status" role="status">Bereit für Daten</h2>
     <div id="output"></div>
@@ -23,6 +24,8 @@
 </main>
 <script>
   const statusHeading = document.querySelector('#status');
+  const send = document.querySelector('#send');
+  let current = null;
   const output = document.querySelector('#output');
 
   function cell(row, tag, text) {
@@ -32,6 +35,8 @@
   }
 
   function showData(data) {
+    current = data.kind === 'dataset' ? data : null;
+    send.disabled = !current || parent === window;
     output.replaceChildren();
     statusHeading.textContent = data.title || 'Projektdaten';
     if (data.kind === 'dataset') {
@@ -58,6 +63,13 @@
     }
   }
 
+  send.addEventListener('click', () => window.dispatchEvent(new CustomEvent('jufo:export', {
+    detail: {
+      title: 'Ergebnis: ' + current.title,
+      columns: current.columns.map(column => column.unit ? column.name + ' [' + column.unit + ']' : column.name),
+      rows: current.rows
+    }
+  })));
   window.addEventListener('jufo:data', ({ detail }) => showData(detail));
   document.querySelector('#demo').addEventListener('click', () => showData({
     kind: 'dataset',
