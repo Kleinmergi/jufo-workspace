@@ -11,6 +11,20 @@ export default function ProjectApps({projects,user,fixedProject,back,dataSources
   return <>
     <Heading title="Tools" icon={Wrench} subtitle={fixedProject?.data.title||'Entwickelte Apps aus deinen Jugend-forscht-Projekten.'}
       actions={back&&<button type="button" className="btn" onClick={back}>Zur Projektübersicht</button>}/>
+    <details className="panel">
+      <summary>Eigene HTML-Tools bauen</summary>
+      <ol>
+        <li>Vorlage herunterladen und im Browser mit den Beispieldaten ausprobieren.</li>
+        <li>Die HTML-Datei im Texteditor öffnen und die Funktion <code>showData</code> anpassen.</li>
+        <li>{teacher?'Lade das fertige HTML hier hoch und gib es für das Projekt frei.':'Gib das fertige HTML deiner Projektleitung zum Hochladen und Freigeben.'}</li>
+        <li>Das freigegebene Tool im Projektfenster öffnen und unter <strong>Projektdaten übergeben</strong> eine Quelle aus diesem Projekt auswählen.</li>
+      </ol>
+      <p>Messreihen kommen als Spalten und Zeilen an. CSV, FITS und SQLite kommen als Originalbytes an. Die Vorlage zeigt Textdateien als Vorschau. Für FITS und SQLite kannst du einen passenden Dateiimport ergänzen.</p>
+      <div className="actions">
+        <a className="btn primary" href="/jufo-tool-vorlage.html" download>HTML-Vorlage herunterladen</a>
+        <a className="btn" href="/jufo-tool-vorlage.html" target="_blank" rel="noopener noreferrer">Beispiel öffnen</a>
+      </div>
+    </details>
     {project?<div className="form">
       {teacher&&<div className="actions" role="group" aria-label="Ansicht">
         <button type="button" className="btn" aria-pressed={view==='apps'} onClick={()=>setView('apps')}>Nach App</button>
@@ -220,17 +234,6 @@ function AppList({project,projects,teacher,view,dataSources}){
       {uploadKind==='link'?<label className="field"><span>Webadresse</span><input name="webUrl" type="url" maxLength={2048} required disabled={busy}/></label>:
       <label className="field"><span>HTML- oder ZIP-Datei</span><input name="file" type="file" accept=".html,.htm,.zip" required disabled={busy}/></label>}
       <label className="field"><span>Eigenes Vorschaubild (optional)</span><input name="ownThumbnail" type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={busy}/></label>
-      <details>
-        <summary>Schnittstelle für eigene HTML-Tools</summary>
-        <p>Registriere im Tool einen Listener für <code>jufo:data</code>. Nutzer wählen im eingebetteten Tool-Fenster eine Datenquelle und senden sie.</p>
-        <pre>{`window.addEventListener('jufo:data', ({ detail }) => {
-  if (detail.kind === 'dataset') {
-    // detail.columns und detail.rows auswerten
-  } else {
-    // detail.bytes enthält die SQLite-Datei oder Rohdatei als ArrayBuffer
-  }
-});`}</pre>
-      </details>
       <div className="actions"><button className="btn primary" disabled={busy}>{uploadKind==='link'?'Link als Entwurf speichern':'Als Entwurf hochladen'}</button></div>
     </form>}
     {error&&<p className="error" role="alert">{error}</p>}

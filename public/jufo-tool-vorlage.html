@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JuFo-Datenstarter</title>
+<style>
+  body{font:16px/1.5 system-ui,sans-serif;background:#f1f5f4;color:#142d28;margin:0}
+  main{max-width:780px;margin:auto;padding:clamp(16px,5vw,36px)}
+  section{background:white;border:1px solid #b8d0ca;border-radius:12px;padding:18px;margin-block:16px}
+  button{font:inherit;background:#185e50;color:white;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+  table{width:100%;border-collapse:collapse;text-align:left}
+  th,td{border-bottom:1px solid #b8d0ca;padding:6px;overflow-wrap:anywhere}
+  #output{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<main>
+  <h1>JuFo-Datenstarter</h1>
+  <p>Wähle im JuFo-Toolfenster unter <strong>Projektdaten übergeben</strong> eine Datei oder Messreihe aus.</p>
+  <button type="button" id="demo">Mit Beispieldaten testen</button>
+  <section>
+    <h2 id="status" role="status">Bereit für Daten</h2>
+    <div id="output"></div>
+  </section>
+</main>
+<script>
+  const statusHeading = document.querySelector('#status');
+  const output = document.querySelector('#output');
+
+  function cell(row, tag, text) {
+    const element = document.createElement(tag);
+    element.textContent = text ?? '';
+    row.append(element);
+  }
+
+  function showData(data) {
+    output.replaceChildren();
+    statusHeading.textContent = data.title || 'Projektdaten';
+    if (data.kind === 'dataset') {
+      const table = document.createElement('table');
+      const header = table.createTHead().insertRow();
+      for (const column of data.columns) cell(header, 'th', column.unit ? column.name + ' [' + column.unit + ']' : column.name);
+      const body = table.createTBody();
+      for (const values of data.rows.slice(0, 20)) {
+        const row = body.insertRow();
+        for (const value of values) cell(row, 'td', value);
+      }
+      const note = document.createElement('p');
+      note.textContent = 'Vorschau · ' + Math.min(data.rows.length, 20) + ' von ' + data.rows.length + ' Zeilen';
+      output.append(table, note);
+    } else if ((data.kind === 'file' || data.kind === 'sqlite') && data.bytes instanceof ArrayBuffer) {
+      // Hier kannst du file an deinen vorhandenen CSV-, FITS- oder SQLite-Import übergeben.
+      const file = new File([data.bytes], data.title || 'Projektdaten');
+      const preview = document.createElement('pre');
+      preview.textContent = file.size + ' Bytes empfangen.';
+      if (/\.(csv|tsv|txt|json)$/i.test(file.name)) {
+        preview.textContent += '\n\nTextvorschau\n' + new TextDecoder().decode(data.bytes.slice(0, 2000));
+      }
+      output.append(preview);
+    }
+  }
+
+  window.addEventListener('jufo:data', ({ detail }) => showData(detail));
+  document.querySelector('#demo').addEventListener('click', () => showData({
+    kind: 'dataset',
+    title: 'Beispielmessung',
+    columns: [{ name: 'Zeit', unit: 's' }, { name: 'Beleuchtungsstärke', unit: 'lx' }],
+    rows: [[0, 12], [5, 15], [10, 17]]
+  }));
+</script>
+</html>

@@ -1202,6 +1202,9 @@ app.use('/api',(req,res)=>res.status(404).json({error:'Schnittstelle nicht gefun
 const client=resolve('dist')
 if(existsSync(client)){
   app.use(express.static(client,{setHeaders(res,path){
+    if(path===join(client,'jufo-tool-vorlage.html')){
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts")
+    }
     if(path===join(client,'simulation-runner.html')){
       res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts")
     }
