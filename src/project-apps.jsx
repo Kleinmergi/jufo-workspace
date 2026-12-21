@@ -22,6 +22,14 @@ export default function ProjectApps({projects,user,fixedProject,back,dataSources
         <li>Das freigegebene Tool im Projektfenster öffnen und unter <strong>Projektdaten übergeben</strong> eine Quelle aus diesem Projekt auswählen.</li>
       </ol>
       <p>Messreihen kommen als Spalten und Zeilen an. CSV, FITS und SQLite kommen als Originalbytes an. Die Vorlage zeigt Textdateien als Vorschau. Für FITS und SQLite kannst du einen passenden Dateiimport ergänzen.</p>
+      <details>
+        <summary>Auftrag für einen Code-Assistenten</summary>
+        <Field label="Kopiervorlage" type="textarea" rows={8} readOnly value={`Erstelle ein eigenständiges HTML-Tool für JuFo Workspace mit CSS und JavaScript in einer Datei. Fachliche Aufgabe: [hier eintragen].
+Empfange im eingebetteten Projektfenster Daten über window.addEventListener('jufo:data', ({detail}) => { … }).
+Bei detail.kind === 'dataset' erhältst du title, columns (Objekte mit name und optional unit) und rows (Zellwerte). Bei 'file' oder 'sqlite' erhältst du title und bytes als ArrayBuffer.
+Für tabellarische Ergebnisse sende window.dispatchEvent(new CustomEvent('jufo:export', { detail: {title, columns, rows} })). columns ist hier eine Liste von Namen als Text, etwa "Zeit [s]". rows ist eine Liste gleich langer Zeilen mit Zahlen, Text, Wahrheitswerten oder null.
+Baue eine anschauliche Offline-Demo ein. Nutze keine externen Skripte und sende keine Projektdaten ins Netz. Zeige Fehler verständlich an und lass den Nutzer Ergebnisse vor der Übernahme prüfen.`}/>
+      </details>
       <div className="actions">
         <a className="btn primary" href="/jufo-tool-vorlage.html" download>HTML-Vorlage herunterladen</a>
         <a className="btn" href="/jufo-tool-vorlage.html" target="_blank" rel="noopener noreferrer">Beispiel öffnen</a>

@@ -6,7 +6,7 @@ import { Empty, Field, Heading, IconButton, Modal, NewButton, Panel, download, n
 
 import { numeric } from '../server/measurement-schema.mjs'
 import { MeasurementField, SchemaEditor, prepareColumns } from './measurement-fields'
-import { summarize, histogram } from './measurement-analysis.mjs'
+import { calculus, summarize, histogram } from './measurement-analysis.mjs'
 import { measurementColumns, measurementFiles, readMeasurements } from './measurement-import.mjs'
 import MeasurementParser from './measurement-parser'
 import MeasurementProtocol, { defaultProtocol } from './measurement-protocol'
@@ -33,6 +33,27 @@ function fit(points,degree){
   const total=points.reduce((sum,p)=>sum+(p.y-mean)**2,0)
   const residual=points.reduce((sum,p)=>sum+(p.y-predict(p.x))**2,0)
   return {fit:Array.from({length:degree===1?2:45},(_,i)=>{const x=low+(high-low)*i/(degree===1?1:44);return {x,y:predict(x)}}),r2:total?1-residual/total:null,coeff,center,scale,predict}
+}
+const transforms={
+  exponential:{name:'Exponentiell · log(Y)',x:x=>x,y:Math.log,inverse:Math.exp},
+  logarithmic:{name:'Logarithmisch · log(X)',x:Math.log,y:y=>y,inverse:y=>y},
+  power:{name:'Potenz · log(X), log(Y)',x:Math.log,y:Math.log,inverse:Math.exp}
+}
+function fitModel(points,model){
+  const transform=transforms[model]
+  if(!transform)return fit(points,Number(model))
+  const transformed=points.map(({x,y})=>({x:transform.x(x),y:transform.y(y)}))
+  if(transformed.some(({x,y})=>!Number.isFinite(x)||!Number.isFinite(y)))return null
+  const linear=fit(transformed,1)
+  if(!linear)return null
+  const predict=x=>transform.inverse(linear.predict(transform.x(x)))
+  const low=Math.min(...points.map(p=>p.x)),high=Math.max(...points.map(p=>p.x))
+  const fitPoints=Array.from({length:61},(_,i)=>{const x=low+(high-low)*i/60;return {x,y:predict(x)}})
+  if(fitPoints.some(p=>!Number.isFinite(p.y)))return null
+  const mean=points.reduce((sum,p)=>sum+p.y,0)/points.length
+  const total=points.reduce((sum,p)=>sum+(p.y-mean)**2,0)
+  const square=points.reduce((sum,p)=>sum+(p.y-predict(p.x))**2,0)
+  return {...linear,fit:fitPoints,predict,r2:total?1-square/total:null,transformed:transform.name}
 }
 const bars={
   id:'jufoErrorBars',
@@ -89,12 +110,24 @@ function Plot({data,compare,options,chartRef}){
     const deviation=error===''?numeric(table.columns[y]?.uncertainty):numeric(row[error])
     return a===null||b===null?[]:[{x:a,y:b,error:deviation===null?null:Math.abs(deviation)}]
   })||[]
-  const points=pointsFor(data,options.x,options.y,options.error)
-  const comparison=pointsFor(compare,options.cx,options.cy,'')
+  const rawPoints=pointsFor(data,options.x,options.y,options.error)
+  const lower=numeric(options.lower),upper=numeric(options.upper)
+  const inRange=point=>(lower===null||point.x>=lower)&&(upper===null||point.x<=upper)
+  const points=rawPoints.filter(inRange)
+  const computed=['Ableitung','Integral','Fläche'].includes(options.type)
+  const calculation=computed?calculus(rawPoints,lower,upper):null
+  const unit=yColumn?.unit||''
+  const xUnit=columns[options.x]?.unit||''
+  const derivedUnit=options.type==='Ableitung'?[unit||'1',xUnit].filter(Boolean).join('/'):[unit,xUnit].filter(Boolean).join(' · ')
+  const derivedLabel=options.type+(derivedUnit?' ['+derivedUnit+']':'')
+  const comparison=pointsFor(compare,options.cx,options.cy,'').filter(inRange)
   const distribution=options.type==='Boxplot'||options.type==='Histogramm'
   const residual=options.type==='Residuen'
-  const degree=Number(options.regression)||(residual?1:0)
-  const regression=!distribution&&degree?fit(points,degree):null
+  const model=options.regression==='0'?(residual?'1':null):options.regression
+  const regression=!distribution&&!computed&&model?fitModel(points,model):null
+  const rmse=regression?Math.sqrt(points.reduce((sum,p)=>sum+(p.y-regression.predict(p.x))**2,0)/points.length):null
+  const derived=options.type==='Ableitung'?calculation?.derivative:
+    options.type==='Integral'?calculation?.integral:calculation?.curve
   const samples=data.rows.map(row=>numeric(row[options.y])).filter(value=>value!==null)
   const summary=summarize(distribution?samples:points.map(point=>point.y))
   const grouped=new Map()
@@ -112,14 +145,14 @@ function Plot({data,compare,options,chartRef}){
   useEffect(()=>{
     if(!canvas.current)return
     const isBox=options.type==='Boxplot', isHistogram=options.type==='Histogramm'
-    const type=options.type==='Balken'||isHistogram?'bar':options.type==='Linie'?'line':'scatter'
+    const type=options.type==='Balken'||isHistogram?'bar':options.type==='Linie'||computed?'line':'scatter'
     const palette=getComputedStyle(canvas.current)
     const ink=palette.getPropertyValue('--text').trim()
     const muted=palette.getPropertyValue('--muted').trim()
     const frame=palette.getPropertyValue('--frame').trim()
-    const mainData=isBox?groups.flatMap(({summary},i)=>[{x:i+1,y:summary.min},{x:i+1,y:summary.max}]):isHistogram?histogram(samples,summary):residual&&regression?points.map(point=>({x:point.x,y:point.y-regression.predict(point.x)})):residual?[]:points
-    const series=[{label:data.title,data:mainData,backgroundColor:'#22c55e99',borderColor:'#22c55e',showLine:type==='line',pointRadius:isBox?0:4},
-      ...(!distribution&&!residual&&compare?[{label:compare.title,data:comparison,backgroundColor:'#38bdf899',borderColor:'#38bdf8',showLine:type==='line'}]:[]),
+    const mainData=computed?(derived||[]):isBox?groups.flatMap(({summary},i)=>[{x:i+1,y:summary.min},{x:i+1,y:summary.max}]):isHistogram?histogram(samples,summary):residual&&regression?points.map(point=>({x:point.x,y:point.y-regression.predict(point.x)})):residual?[]:points
+    const series=[{label:data.title,data:mainData,backgroundColor:'#22c55e99',borderColor:'#22c55e',showLine:type==='line',fill:options.type==='Fläche'?'origin':false,pointRadius:isBox?0:4},
+      ...(!distribution&&!residual&&!computed&&compare?[{label:compare.title,data:comparison,backgroundColor:'#38bdf899',borderColor:'#38bdf8',showLine:type==='line'}]:[]),
       ...(!residual&&regression?[{type:'line',label:'Regression',data:regression.fit,borderColor:'#f59e0b',borderDash:[5,4],pointRadius:0,showLine:true}]:[])]
     const chart=new Chart(canvas.current,{type,data:{datasets:series},plugins:[bars,boxes],options:{animation:false,responsive:true,maintainAspectRatio:false,parsing:true,color:ink,
       plugins:{jufoBoxes:{groups:isBox?groups:[]},legend:{display:!isBox&&!isHistogram},tooltip:{enabled:!isBox,callbacks:isHistogram?{title:items=>{
@@ -129,7 +162,7 @@ function Plot({data,compare,options,chartRef}){
       }}:undefined}},
       scales:{
         x:{type:'linear',title:{display:!isBox,text:isHistogram?label(yColumn):xLabel,color:muted},ticks:{color:muted,...(isBox?{stepSize:1,callback:i=>groups[i-1]?.name||''}:{})},grid:{color:frame},...(isBox?{min:0,max:groups.length+1}:{})},
-        y:{title:{display:true,text:isHistogram?'Häufigkeit':residual?'Residuen':options.yLabel||label(yColumn),color:muted},ticks:{color:muted,...(isHistogram?{precision:0}:{})},grid:{color:frame},...(!distribution&&!residual&&points.some(p=>p.error!=null)?{suggestedMin:Math.min(...points.map(p=>p.y-(p.error||0))),suggestedMax:Math.max(...points.map(p=>p.y+(p.error||0)))}:{})}
+        y:{title:{display:true,text:isHistogram?'Häufigkeit':residual?'Residuen':computed?derivedLabel:options.yLabel||label(yColumn),color:muted},ticks:{color:muted,...(isHistogram?{precision:0}:{})},grid:{color:frame},...(!distribution&&!residual&&!computed&&points.some(p=>p.error!=null)?{suggestedMin:Math.min(...points.map(p=>p.y-(p.error||0))),suggestedMax:Math.max(...points.map(p=>p.y+(p.error||0)))}:{})}
       }
     }})
     chartRef.current=chart
@@ -140,8 +173,23 @@ function Plot({data,compare,options,chartRef}){
   const difference=summary&&reference!==null?Math.abs(summary.mean-reference):null
   return <>
     <div className="plot"><canvas ref={canvas} role="img" aria-label={chartTitle}/></div>
+    {calculation?.error&&<p className="muted">{calculation.error}</p>}
+    {computed&&<p className="muted small">{options.type==='Ableitung'?'Sekantensteigungen zwischen benachbarten Punkten, aufgetragen in der Mitte des jeweiligen X-Abschnitts.':'Trapezregel über die linear verbundenen Messpunkte ohne Extrapolation.'}</p>}
+    {calculation&&!calculation.error&&<div className="measure-stats">
+      <span>X-Bereich <b>{number.format(calculation.min)} bis {number.format(calculation.max)}</b></span>
+      <span>Vorzeichenbehaftetes Integral <b>{number.format(calculation.signed)}</b> {[unit,xUnit].filter(Boolean).join(' · ')}</span>
+      <span>Fläche zwischen Kurve und Nulllinie <b>{number.format(calculation.area)}</b></span>
+    </div>}
+    {!distribution&&<details><summary>Analysedaten</summary>
+      <button type="button" className="btn" onClick={()=>{
+        const values=computed?(derived||[]):points
+        const rows=values.map(p=>regression?[p.x,p.y,regression.predict(p.x),p.y-regression.predict(p.x)]:[p.x,p.y])
+        const fields=[xLabel,computed?derivedLabel:label(yColumn),...(regression?['Fit','Residuum']:[])]
+        download('JuFo-Analyse.csv',Papa.unparse({fields,data:rows},{delimiter:';',escapeFormulae:true}),'text/csv;charset=utf-8')
+      }}><Download size={15}/> Analyse als CSV</button>
+    </details>}
     {!summary&&<p className="muted">Für diese Ansicht fehlen gültige Zahlenwerte.</p>}
-    {residual&&!regression&&<p className="muted">Für die gewählte Regression fehlen genügend unterschiedliche X-Werte.</p>}
+    {model&&!regression&&!distribution&&!computed&&<p className="muted">Der Fit braucht genügend unterschiedliche X-Werte und gültige Werte für das Modell. Logarithmen benötigen positive Eingaben.</p>}
     {summary&&<div className="measure-stats">
       <span>{summary.count} {summary.count===1?'Wert':'Werte'}</span><span>Mittelwert <b>{format(summary.mean)}</b></span>
       <span>Median <b>{format(summary.median)}</b></span>
@@ -150,11 +198,12 @@ function Plot({data,compare,options,chartRef}){
       <span>Min–Max <b>{format(summary.min)} bis {format(summary.max)}</b></span>
       {difference!==null&&<span>Absolute Abweichung zum Referenzwert <b>{format(difference)} {yColumn?.unit}</b></span>}
       {difference!==null&&reference!==0&&<span>Relative Abweichung <b>{format(difference/Math.abs(reference)*100)} %</b></span>}
-      {regression&&<span>R² <b>{format(regression.r2)}</b></span>}
+      {regression&&<><span>R² <b>{format(regression.r2)}</b></span><span>RMSE <b>{format(rmse)}</b> {unit}</span></>}
     </div>}
     {options.type==='Boxplot'&&summary&&<div className="measure-stats">{groups.map(({name,summary:stats})=><span key={name}>{name} · Q1 <b>{format(stats.q1)}</b> · Median <b>{format(stats.median)}</b> · Q3 <b>{format(stats.q3)}</b> · {stats.outliers.length} mögliche Ausreißer</span>)}{grouped.size>20&&<span>Die ersten 20 Gruppen werden dargestellt.</span>}</div>}
-    {!distribution&&!residual&&yColumn?.uncertainty&&options.error===''&&<p className="muted small">Fehlerbalken zeigen die hinterlegte Standardunsicherheit ± {yColumn.uncertainty} {yColumn.unit}.</p>}
-    {regression&&<p className="muted small">Fit mit z = (x − {format(regression.center)}) / {format(regression.scale)}: ŷ = {regression.coeff.map((c,i)=>format(c)+(i?' · z'+(i===2?'²':''):'')).join(' + ')}</p>}
+    {!distribution&&!residual&&yColumn?.uncertainty&&options.error===''&&!computed&&<p className="muted small">Fehlerbalken zeigen die hinterlegte Standardunsicherheit ± {yColumn.uncertainty} {yColumn.unit}.</p>}
+    {regression?.transformed&&<p className="muted small">{regression.transformed}. Der Fit erfolgt im transformierten Raum, R² und RMSE beziehen sich auf die Originalwerte.</p>}
+    {regression&&!regression.transformed&&<p className="muted small">Fit mit z = (x − {format(regression.center)}) / {format(regression.scale)}: ŷ = {regression.coeff.map((c,i)=>format(c)+(i?' · z'+(i===2?'²':i===3?'³':''):'')).join(' + ')}</p>}
   </>
 }
 export function DatasetEditor({model,view,save,remove,close,refresh,user}){
@@ -163,7 +212,7 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
   const [mode,setMode]=useState(model.defaults?.mode||'Tabelle'),[confirm,setConfirm]=useState(false)
   const [o,setOptions]=useState(()=>{
     const numericColumns=d.columns.flatMap((column,index)=>!column.kind||column.kind==='number'?[String(index)]:[])
-    return {type:'Punkte',x:numericColumns.length>1?numericColumns[0]:'index',y:numericColumns[1]||numericColumns[0]||'0',error:'',regression:'0',reference:'',compare:'',group:'',cx:'0',cy:'1',xLabel:'',yLabel:''}
+    return {type:'Punkte',x:numericColumns.length>1?numericColumns[0]:'index',y:numericColumns[1]||numericColumns[0]||'0',error:'',regression:'0',reference:'',compare:'',group:'',cx:'0',cy:'1',xLabel:'',yLabel:'',lower:'',upper:''}
   })
   const action=useAsync(),input=useRef(),chart=useRef()
   const archived=view.project.data.archived
@@ -216,14 +265,15 @@ export function DatasetEditor({model,view,save,remove,close,refresh,user}){
         {!archived&&<button type="button" className="btn" disabled={d.columns.length>=48} onClick={addColumn}><Plus size={16}/> Feld hinzufügen</button>}
       </>:<>
         <div className="form-grid">
-          {chartField('type','Diagrammtyp',['Punkte','Linie','Balken','Boxplot','Histogramm','Residuen'])}
+          {chartField('type','Diagrammtyp',['Punkte','Linie','Balken','Boxplot','Histogramm','Residuen','Fläche','Integral','Ableitung'])}
           {chartField('y','Y-Spalte',opts(d.columns))}
           {o.type==='Boxplot'&&chartField('group','Gruppieren nach',[['','Keine'],...opts(d.columns)])}
           {o.type!=='Boxplot'&&o.type!=='Histogramm'&&<>
             {chartField('x','X-Spalte',[['index','Messungsnummer'],...opts(d.columns)])}
-            {chartField('regression','Regression',[['0',o.type==='Residuen'?'Linear (Standard)':'Keine'],['1','Linear'],['2','Quadratisch']])}
+            {chartField('lower','X von (optional)')}{chartField('upper','X bis (optional)')}
+            {!['Fläche','Integral','Ableitung'].includes(o.type)&&chartField('regression','Regression',[['0',o.type==='Residuen'?'Linear (Standard)':'Keine'],['1','Linear'],['2','Quadratisch'],['3','Kubisch'],['exponential','Exponentiell'],['logarithmic','Logarithmisch'],['power','Potenz']])}
             {chartField('xLabel','X-Achsentitel')}{chartField('yLabel','Y-Achsentitel')}
-            {o.type!=='Residuen'&&<>
+            {!['Residuen','Fläche','Integral','Ableitung'].includes(o.type)&&<>
               {chartField('error','Y-Fehlerbalken',[['','Hinterlegte Spaltenunsicherheit'],...opts(d.columns)])}
               {chartField('compare','Vergleichsreihe',[['','Keine'],...view.records.filter(r=>r.type==='dataset'&&r.id!==record?.id).map(r=>[r.id,r.data.title])])}
               {compare&&chartField('cx','Vergleich X',opts(compare.columns))}{compare&&chartField('cy','Vergleich Y',opts(compare.columns))}
