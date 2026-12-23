@@ -1,3 +1,4 @@
+import { PushSettings } from './push-settings'
 import React,{useEffect,useState} from 'react'
 import { Archive, Copy, Download, Plus, Save, Trash2 } from 'lucide-react'
 import { SensorCatalog } from './sensor-catalog'
@@ -92,7 +93,7 @@ export function Join({close,initialCode,complete}){
 export function Account({user,close,logout,removed}){
   const [d,set]=useState({current:'',password:''}),[mode,setMode]=useState('')
   const a=useAsync()
-  return <Modal title="Mein Konto" close={close}><div className="form"><p>{user.name} · {roleNames[user.role]}</p><button className="btn" onClick={()=>setMode('password')}>Passwort ändern</button><a href="/api/me/export" className="btn"><Download size={16}/> Meine Daten exportieren</a>{user.role!=='admin'&&<button className="btn danger" onClick={()=>setMode('delete')}>Konto löschen</button>}
+  return <Modal title="Mein Konto" close={close}><div className="form"><p>{user.name} · {roleNames[user.role]}</p><PushSettings/><button className="btn" onClick={()=>setMode('password')}>Passwort ändern</button><a href="/api/me/export" className="btn"><Download size={16}/> Meine Daten exportieren</a>{user.role!=='admin'&&<button className="btn danger" onClick={()=>setMode('delete')}>Konto löschen</button>}
     {mode&&<form className="form" onSubmit={e=>{e.preventDefault();a.run(async()=>{if(mode==='delete'){await api('/me',{method:'DELETE',body:{password:d.current}});removed()}else{await api('/me/password',{method:'PUT',body:d});close()}})}}><Field label="Aktuelles Passwort" type="password" value={d.current} onChange={v=>set({...d,current:v})} required/>{mode==='password'&&<Field label="Neues Passwort" type="password" minLength={12} value={d.password} onChange={v=>set({...d,password:v})} required/>}<button className={'btn '+(mode==='delete'?'danger':'primary')} disabled={a.busy}>{mode==='delete'?'Konto dauerhaft löschen':'Passwort speichern'}</button></form>}
     {a.error&&<p className="error" role="alert">{a.error}</p>}
     <button className="btn" onClick={()=>a.run(logout)}>Abmelden</button></div>

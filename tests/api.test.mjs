@@ -71,6 +71,18 @@ test('Authentifizierung, Autorisierung, Zusammenarbeit und dauerhafte Daten', {t
     await outsider('/login',{method:'POST',body:{username:'other',password:secret}})
     await outsider(p,{status:404})
     await admin(p,{status:404})
+    await publicClient('/push/key',{status:401})
+    const {publicKey}=await student('/push/key')
+    assert.match(publicKey,/^[A-Za-z0-9_-]{87}$/)
+    const pushEndpoint='https://fcm.googleapis.com/fcm/send/test-only'
+    const subscription={endpoint:pushEndpoint,keys:{p256dh:publicKey,auth:randomBytes(16).toString('base64url')}}
+    await student('/push/subscription',{method:'PUT',status:400,body:{...subscription,endpoint:'https://127.0.0.1/push'}})
+    await student('/push/subscription',{method:'PUT',body:subscription})
+    assert.equal((await student('/push/status',{method:'POST',body:{endpoint:pushEndpoint}})).active,true)
+    assert.equal((await outsider('/push/status',{method:'POST',body:{endpoint:pushEndpoint}})).active,false)
+    await outsider('/push/test',{method:'POST',status:404,body:{endpoint:pushEndpoint}})
+    await student('/push/subscription',{method:'DELETE',body:{endpoint:pushEndpoint}})
+    assert.equal((await student('/push/status',{method:'POST',body:{endpoint:pushEndpoint}})).active,false)
     await teacher(p+'/records',{method:'POST',headers:{'X-JuFo-Request':'0'},status:403,body:{type:'task',data:{title:'Unerlaubte Mutation'}}})
     const initial=await teacher(p)
     assert.equal(initial.records.filter(r=>r.type==='phase').length,8)

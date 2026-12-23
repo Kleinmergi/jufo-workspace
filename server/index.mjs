@@ -1,3 +1,4 @@
+import { registerPush, pushProjectRecord } from './push.mjs'
 import express from 'express'
 import helmet from 'helmet'
 import { rateLimit } from 'express-rate-limit'
@@ -230,6 +231,7 @@ app.post('/git/:pid/git-upload-pack',gitGuard,gitAccess,express.raw({type:'appli
 })
 
 app.use('/api',(req,res,next)=>{req.user=session(req);if(!req.user) bad(401,'Bitte melde dich an.');next()})
+registerPush(app, req=>hash(cookie(req)), bad)
 app.get('/api/me',(req,res)=>res.json(profile(req.user)))
 app.post('/api/logout',(req,res)=>{
   run('DELETE FROM sessions WHERE token=?',hash(cookie(req)))
@@ -757,6 +759,7 @@ app.post('/api/projects/:pid/records',projectRoute,(req,res)=>{
     note(project.id,user.id,'erstellt',labels[record.type]+' · '+data.title,record.id)
     return record
   })
+  pushProjectRecord(project.id,user.id,result)
   res.status(201).json(result)
 })
 const recordRoute=(req,res,next)=>{
@@ -768,7 +771,8 @@ app.put('/api/projects/:pid/records/:id',projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req
   writable(project)
   if(['message','comment'].includes(record.type)&&record.author!==user.id&&user.role==='student') bad(403,'Du kannst nur deine eigenen Beiträge bearbeiten.')
-  transaction(()=>writeRecord(record,project,user,body.version,body.data))
+  const data=transaction(()=>writeRecord(record,project,user,body.version,body.data))
+  if(record.type==='task')pushProjectRecord(project.id,user.id,{...record,data},record.data.assignees || [])
   res.json({})
 })
 function writeRecord(record,project,user,version,input){
@@ -786,6 +790,7 @@ function writeRecord(record,project,user,version,input){
   const result=run('UPDATE records SET data=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(data),now(),record.id,record.version)
   if(!result.changes)bad(409,'Der Eintrag wurde zwischenzeitlich geändert.')
   note(project.id,user.id,'bearbeitet',labels[record.type]+' · '+data.title,record.id)
+  return data
 }
 app.post('/api/projects/:pid/records/:id/restore',teacher,projectRoute,recordRoute,(req,res)=>{
   const {record,project,user,body}=req

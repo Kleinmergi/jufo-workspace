@@ -76,6 +76,13 @@ CREATE INDEX project_app_shares_project ON project_app_shares(project_id);
 ALTER TABLE project_apps ADD COLUMN thumbnail TEXT;
 `, `
 ALTER TABLE project_apps ADD COLUMN web_url TEXT;
+`, `
+CREATE TABLE push_subscriptions(
+  endpoint TEXT PRIMARY KEY,
+  session_token TEXT NOT NULL REFERENCES sessions(token) ON DELETE CASCADE,
+  subscription TEXT NOT NULL
+);
+CREATE INDEX push_subscriptions_session ON push_subscriptions(session_token);
 `]
 export const get=(sql,...args)=>db.prepare(sql).get(...args)
 export const all=(sql,...args)=>db.prepare(sql).all(...args)
