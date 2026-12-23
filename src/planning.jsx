@@ -1,4 +1,5 @@
 import React,{useMemo,useRef,useState} from 'react'
+import { PlanningTransferButton } from './planning-transfer'
 import ICAL from 'ical.js'
 import Papa from 'papaparse'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Flag, GripVertical, List, Plus, Settings2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
@@ -18,12 +19,12 @@ function TaskCard({record,columns,archived,edit,patch,people}){
     <select aria-label={'Status: '+d.title} value={d.status||'open'} disabled={archived} onChange={e=>patch(record,{status:e.target.value})}>{columns.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select>
   </article>
 }
-export function Tasks({view,edit,patch,columnsEdit,go,presentation}){
+export function Tasks({view,edit,patch,columnsEdit,go,presentation,transfer}){
   const [mode,setMode]=useState(presentation.taskView==='list'?'Liste':'Kanban'),[query,setQuery]=useState('')
   const columns=view.project.data.columns,archived=view.project.data.archived
   const tasks=view.records.filter(r=>r.type==='task'&&(r.data.title+' '+(r.data.tags||'')).toLowerCase().includes(query.toLowerCase())).sort(inOrder('end'))
   function drop(e,status){e.preventDefault();const item=tasks.find(t=>t.id===e.dataTransfer.getData('text/plain'));if(item&&item.data.status!==status)patch(item,{status})}
-  return <><Heading title="Aufgaben" subtitle="Arbeitsschritte planen, verteilen und abschließen." actions={<><NewButton disabled={archived} onClick={()=>edit('task')}>Aufgabe</NewButton>{columnsEdit&&<IconButton icon={Settings2} label="Kanban-Spalten bearbeiten" onClick={columnsEdit}/>}</>}/>
+  return <><Heading title="Aufgaben" subtitle="Arbeitsschritte planen, verteilen und abschließen." actions={<>{transfer&&<PlanningTransferButton onClick={transfer}/>}<NewButton disabled={archived} onClick={()=>edit('task')}>Aufgabe</NewButton>{columnsEdit&&<IconButton icon={Settings2} label="Kanban-Spalten bearbeiten" onClick={columnsEdit}/>}</>}/>
     <div className="toolbar"><Tabs values={['Kanban','Liste',...(presentation.modules.includes('calendar')?['Kalender']:[]),...(presentation.modules.includes('gantt')?['Gantt']:[])]} value={mode} set={value=>value==='Kalender'?go('calendar'):value==='Gantt'?go('gantt'):setMode(value)}/><Field label="Aufgaben suchen" type="search" value={query} onChange={setQuery} placeholder="Titel oder Schlagwort"/></div>
     {mode==='Kanban'?<div className="kanban">{columns.map(column=>{const items=tasks.filter(t=>(t.data.status||'open')===column.id);return <section className="kanban-column" key={column.id} data-column={column.id} onDragOver={e=>{if(!archived)e.preventDefault()}} onDrop={e=>{if(!archived)drop(e,column.id)}}><header><span className={'column-dot '+column.id}/><h2>{column.label}</h2><span className="badge">{items.length}</span><IconButton icon={Plus} label={'Aufgabe in '+column.label} disabled={archived} onClick={()=>edit('task',null,{status:column.id})}/></header>{items.map(r=><TaskCard key={r.id} record={r} columns={columns} archived={archived} edit={edit} patch={patch} people={view.members}/>)}{!items.length&&<div className="drop-empty">Keine Aufgaben</div>}</section>})}</div>:<div className="panel">{tasks.length?tasks.map(item=><TaskCheck key={item.id} item={item} patch={patch} edit={edit} archived={archived}/>):<Empty>Keine passenden Aufgaben.</Empty>}</div>}
   </>
@@ -68,7 +69,7 @@ function exportICS(records){
   })
   download('JuFo-Kalender.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//JuFo Workspace//Kalender//DE',...events,'END:VCALENDAR',''].join('\r\n'),'text/calendar;charset=utf-8')
 }
-export function CalendarView({records,edit,patch,create,readOnly=false,projects,notify,initialView='month',lite=false}){
+export function CalendarView({records,edit,patch,create,readOnly=false,projects,notify,initialView='month',lite=false,transfer}){
   const [date,setDate]=useState(today),[mode,setMode]=useState({list:'Liste',week:'Woche',month:'Monat'}[initialView]||'Monat'),[excluded,setExcluded]=useState([]),[importing,setImporting]=useState(false)
   const importInput=useRef()
   const shown=records.filter(r=>!excluded.includes(r.project_id))
@@ -109,7 +110,7 @@ export function CalendarView({records,edit,patch,create,readOnly=false,projects,
   }
   const itemButton=({r,date})=><button className={'calendar-item '+r.type+(overdue(r)?' overdue':'')} key={r.id+date} draggable={!lite&&!readOnly&&!r.data.rrule} onDragStart={e=>e.dataTransfer.setData('text/plain',r.id)} onClick={()=>edit(r.type,r)}>{r.data.time&&<small>{r.data.time}</small>} <span>{r.data.title}</span>{projects&&<small> · {projects.find(p=>p.id===r.project_id)?.data.shortTitle||projects.find(p=>p.id===r.project_id)?.data.title}</small>}</button>
   const reminders=itemsIn(shown,addDays(today(),-1),addDays(today(),8)).filter(({r,date:d})=>{const time=new Date(d+'T'+(r.data.time||'00:00')).getTime();return Number(r.data.reminder)>0&&time>=Date.now()&&time-Date.now()<=Number(r.data.reminder)*60000})
-  return <><Heading title={projects?'Projektkalender':'Kalender'} subtitle={lite?undefined:'Termine, Abgaben und Meilensteine gemeinsam planen.'} actions={<>{!lite&&<button className="btn" onClick={()=>exportICS(shown)}><Download size={16}/> ICS</button>}{!readOnly&&<>{!lite&&<><button className="btn" disabled={importing} onClick={()=>importInput.current.click()}><Upload size={16}/> Import</button><input ref={importInput} type="file" accept=".ics,text/calendar" hidden onChange={e=>{if(e.target.files[0])importICS(e.target.files[0])}}/></>}<NewButton onClick={()=>edit('event',null,{date})}>Termin</NewButton></>}</>}/>
+  return <><Heading title={projects?'Projektkalender':'Kalender'} subtitle={lite?undefined:'Termine, Abgaben und Meilensteine gemeinsam planen.'} actions={<>{transfer&&<PlanningTransferButton onClick={transfer}/>}{!lite&&<button className="btn" onClick={()=>exportICS(shown)}><Download size={16}/> ICS</button>}{!readOnly&&<>{!lite&&<><button className="btn" disabled={importing} onClick={()=>importInput.current.click()}><Upload size={16}/> Import</button><input ref={importInput} type="file" accept=".ics,text/calendar" hidden onChange={e=>{if(e.target.files[0])importICS(e.target.files[0])}}/></>}<NewButton onClick={()=>edit('event',null,{date})}>Termin</NewButton></>}</>}/>
     {projects&&<div className="actions filters">{projects.map(p=><label key={p.id} className="badge"><input type="checkbox" checked={!excluded.includes(p.id)} onChange={e=>setExcluded(e.target.checked?excluded.filter(id=>id!==p.id):[...excluded,p.id])}/>{p.data.shortTitle||p.data.title}</label>)}</div>}
     {reminders.length>0&&<div className="message amber">Termin steht bevor: {reminders.map(({r})=>r.data.title).join(', ')}</div>}
     <div className="toolbar"><div className="actions"><IconButton icon={ChevronLeft} label="Zurück" onClick={()=>move(-1)}/><strong>{pretty(date,mode==='Monat'?{month:'long',year:'numeric'}:{day:'numeric',month:'long',year:'numeric'})}</strong><IconButton icon={ChevronRight} label="Weiter" onClick={()=>move(1)}/><button className="btn" onClick={()=>setDate(today())}>Heute</button></div>{!lite&&<Tabs values={['Tag','Woche','Monat','Liste']} value={mode} set={setMode}/>}</div>
@@ -140,7 +141,7 @@ function GanttBar({entry,step,base,patch,edit,archived}){
     {!archived&&!milestone&&<button className="resize-bar" type="button" title="Balken verlängern" aria-label={'Enddatum von '+d.title+' bearbeiten'} onPointerDown={e=>down(e,true)} {...pointer} onClick={e=>{if(e.detail===0)edit(r.type,r)}}/>}
   </div>
 }
-export function Gantt({view,edit,patch}){
+export function Gantt({view,edit,patch,transfer}){
   const [resolution,setResolution]=useState('Woche'),[zoom,setZoom]=useState(0),[collapsed,setCollapsed]=useState([])
   const archived=view.project.data.archived
   const {tasks,milestones}=stats(view.records)
@@ -155,7 +156,7 @@ export function Gantt({view,edit,patch}){
   const coordinates=new Map(rows.flatMap((entry,i)=>entry.r?[[entry.r.id,{x:diff(entry.r.data.start||entry.r.data.end||entry.r.data.date,base)*step,end:diff(entry.r.data.end||entry.r.data.start||entry.r.data.date,base)*step+step,y:i*40+20}]]:[]))
   const svgWidth=span*step
   function exportPlan(){download('JuFo-Zeitplan.csv',Papa.unparse({fields:['Typ','Titel','Phase','Start','Ende','Fortschritt','Vorgänger'],data:dated.map(r=>[r.type==='task'?'Aufgabe':'Meilenstein',r.data.title,phases.find(p=>p.id===r.data.phase)?.data.title||'',r.data.start||r.data.date||'',r.data.end||r.data.date||'',r.data.done?100:r.data.progress||0,(r.data.dependencies||[]).map(id=>tasks.find(t=>t.id===id)?.data.title).filter(Boolean).join(', ')])},{delimiter:';',escapeFormulae:true}),'text/csv;charset=utf-8')}
-  return <><Heading title="Zeitplan" subtitle="Projektphasen, Meilensteine und Abhängigkeiten." actions={<><button className="btn" onClick={exportPlan}><Download size={16}/> CSV</button><button className="btn" disabled={archived} onClick={()=>edit('phase')}><Plus size={16}/> Phase</button><NewButton disabled={archived} onClick={()=>edit('milestone')}>Meilenstein</NewButton></>}/>
+  return <><Heading title="Zeitplan" subtitle="Projektphasen, Meilensteine und Abhängigkeiten." actions={<>{transfer&&<PlanningTransferButton onClick={transfer}/>}<button className="btn" onClick={exportPlan}><Download size={16}/> CSV</button><button className="btn" disabled={archived} onClick={()=>edit('phase')}><Plus size={16}/> Phase</button><NewButton disabled={archived} onClick={()=>edit('milestone')}>Meilenstein</NewButton></>}/>
     <div className="toolbar"><Tabs values={['Tag','Woche','Monat']} value={resolution} set={setResolution}/><div className="actions"><IconButton icon={ZoomOut} label="Verkleinern" disabled={zoom<=-7} onClick={()=>setZoom(zoom-1)}/><IconButton icon={ZoomIn} label="Vergrößern" disabled={zoom>=28} onClick={()=>setZoom(zoom+1)}/></div></div>
     <div className="gantt-scroll"><div className="gantt-table" style={{gridTemplateColumns:'var(--gantt-label) '+svgWidth+'px'}}><div className="gantt-label gantt-header">Phase / Aufgabe</div><div className="gantt-ticks" style={{width:svgWidth}}>{Array.from({length:Math.ceil(span/interval)},(_,i)=><span key={i} style={{left:i*interval*step}}>{pretty(addDays(base,i*interval),resolution==='Monat'?{month:'short',year:'numeric'}:{day:'numeric',month:'short'})}</span>)}</div>
     {rows.map(entry=>entry.phase?<React.Fragment key={'phase'+entry.phase.id}><div className="gantt-label phase-label"><button className="text-button" onClick={()=>setCollapsed(collapsed.includes(entry.phase.id)?collapsed.filter(x=>x!==entry.phase.id):[...collapsed,entry.phase.id])}>{collapsed.includes(entry.phase.id)?'▸':'▾'} {entry.phase.data.title}</button>{entry.phase.id&&<IconButton icon={Settings2} label="Phase bearbeiten" onClick={()=>edit('phase',entry.phase)}/>}</div><div className="gantt-track phase-band"/></React.Fragment>:<React.Fragment key={entry.r.id}><div className="gantt-label"><button className="text-button" onClick={()=>edit(entry.r.type,entry.r)}>{entry.r.type==='milestone'&&<Flag size={13}/>} {entry.r.data.title}</button></div><div className="gantt-track" style={{backgroundSize:step*interval+'px 100%'}}><GanttBar entry={entry} step={step} base={base} patch={patch} edit={edit} archived={archived}/></div></React.Fragment>)}

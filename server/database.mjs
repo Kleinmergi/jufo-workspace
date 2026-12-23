@@ -53,6 +53,36 @@ CREATE TABLE checkpoint_blobs (
   data BLOB NOT NULL,
   PRIMARY KEY(project_id,digest)
 );
+`, `
+CREATE TABLE project_apps (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('html','zip')),
+  visible INTEGER NOT NULL DEFAULT 0,
+  browser INTEGER NOT NULL DEFAULT 0,
+  bytes BLOB NOT NULL
+);
+CREATE INDEX project_apps_project ON project_apps(project_id);
+`, `
+CREATE TABLE project_app_shares (
+  app_id TEXT NOT NULL REFERENCES project_apps(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  PRIMARY KEY(app_id,project_id)
+);
+CREATE INDEX project_app_shares_project ON project_app_shares(project_id);
+`, `
+ALTER TABLE project_apps ADD COLUMN thumbnail TEXT;
+`, `
+ALTER TABLE project_apps ADD COLUMN web_url TEXT;
+`, `
+CREATE TABLE push_subscriptions(
+  endpoint TEXT PRIMARY KEY,
+  session_token TEXT NOT NULL REFERENCES sessions(token) ON DELETE CASCADE,
+  subscription TEXT NOT NULL
+);
+CREATE INDEX push_subscriptions_session ON push_subscriptions(session_token);
 `]
 export const get=(sql,...args)=>db.prepare(sql).get(...args)
 export const all=(sql,...args)=>db.prepare(sql).all(...args)

@@ -1,3 +1,4 @@
+import { PushSettings } from './push-settings'
 import React,{useEffect,useState} from 'react'
 import { Archive, Copy, Download, Plus, Save, Trash2 } from 'lucide-react'
 import { SensorCatalog } from './sensor-catalog'
@@ -69,7 +70,7 @@ export function ProjectForm({project,close,complete,mode}){
     </form>
   </Modal>
 }
-export function ProjectMenu({project,close,complete,edit,notify}){
+export function ProjectMenu({project,close,complete,edit,notify,transfer}){
   const [name,setName]=useState(''),[tab,setTab]=useState(''),[structureOnly,setStructureOnly]=useState(false)
   const a=useAsync(), path='/projects/'+project.id
   function mutate(fn){a.run(async()=>{const result=await fn();await complete(result?.id);close()})}
@@ -79,6 +80,7 @@ export function ProjectMenu({project,close,complete,edit,notify}){
     <button className="btn" onClick={()=>setTab(tab==='template'?'':'template')}><Save size={16}/> Als Vorlage speichern</button>
     {tab&&<form className="form" onSubmit={e=>{e.preventDefault();mutate(async()=>{const result=await api(path+'/'+tab,{method:'POST',body:tab==='copy'?{title:name,structureOnly}:{name}});if(tab==='template')notify('Vorlage gespeichert.');return result})}}><Field label={tab==='copy'?'Titel für die Kopie':'Name der Vorlage'} value={name} onChange={setName} required/>{tab==='copy'&&<Field label="Nur Planungsstruktur übernehmen" type="checkbox" value={structureOnly} onChange={setStructureOnly}/>}<button className="btn primary" disabled={a.busy}>Speichern</button></form>}
     <button className="btn" onClick={()=>{if(project.data.archived||window.confirm('Projekt archivieren und für Bearbeitung sperren?'))mutate(()=>api(path,{method:'PUT',body:{...project.data,version:project.version,archived:!project.data.archived}}))}}><Archive size={16}/>{project.data.archived?'Archivierung aufheben':'Projekt archivieren'}</button>
+    {transfer&&<button className="btn" onClick={transfer}>Planung importieren und exportieren</button>}
     <a className="btn" href={'/api'+path+'/export'}><Download size={16}/> Projektdaten als ZIP exportieren</a>
     {a.error&&<p className="error" role="alert">{a.error}</p>}
   </div></Modal>
@@ -91,7 +93,7 @@ export function Join({close,initialCode,complete}){
 export function Account({user,close,logout,removed}){
   const [d,set]=useState({current:'',password:''}),[mode,setMode]=useState('')
   const a=useAsync()
-  return <Modal title="Mein Konto" close={close}><div className="form"><p>{user.name} · {roleNames[user.role]}</p><button className="btn" onClick={()=>setMode('password')}>Passwort ändern</button><a href="/api/me/export" className="btn"><Download size={16}/> Meine Daten exportieren</a>{user.role!=='admin'&&<button className="btn danger" onClick={()=>setMode('delete')}>Konto löschen</button>}
+  return <Modal title="Mein Konto" close={close}><div className="form"><p>{user.name} · {roleNames[user.role]}</p><PushSettings/><button className="btn" onClick={()=>setMode('password')}>Passwort ändern</button><a href="/api/me/export" className="btn"><Download size={16}/> Meine Daten exportieren</a>{user.role!=='admin'&&<button className="btn danger" onClick={()=>setMode('delete')}>Konto löschen</button>}
     {mode&&<form className="form" onSubmit={e=>{e.preventDefault();a.run(async()=>{if(mode==='delete'){await api('/me',{method:'DELETE',body:{password:d.current}});removed()}else{await api('/me/password',{method:'PUT',body:d});close()}})}}><Field label="Aktuelles Passwort" type="password" value={d.current} onChange={v=>set({...d,current:v})} required/>{mode==='password'&&<Field label="Neues Passwort" type="password" minLength={12} value={d.password} onChange={v=>set({...d,password:v})} required/>}<button className={'btn '+(mode==='delete'?'danger':'primary')} disabled={a.busy}>{mode==='delete'?'Konto dauerhaft löschen':'Passwort speichern'}</button></form>}
     {a.error&&<p className="error" role="alert">{a.error}</p>}
     <button className="btn" onClick={()=>a.run(logout)}>Abmelden</button></div>

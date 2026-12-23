@@ -3,6 +3,7 @@ import React,{useState} from 'react'
 import { BookOpen, ChevronRight, ClipboardList, Download, ExternalLink, File, FlaskConical, Folder, Link2, MessageSquare, NotebookPen, Upload, Users } from 'lucide-react'
 import { api, Avatar, Empty, Field, Heading, Modal, NewButton, Panel, clock, download, fileSize, inOrder, pretty, roleNames, safeUrl, typeNames, useAsync } from './shared'
 import { asMarkdown, Blocks, fileUrl } from './editor'
+import { exportReport } from './report-export'
 
 
 const collections={
@@ -13,7 +14,7 @@ const collections={
 }
 export const citation=({data:d})=>[d.author,d.published?.slice(0,4),d.title,d.url,d.accessed?'Abruf: '+pretty(d.accessed,{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join('. ')
 export function Collection({type,view,edit,allowedRecord=()=>true}){
-  const [search,setSearch]=useState('')
+  const [search,setSearch]=useState(''),[exportError,setExportError]=useState('')
   const [title,subtitle,Icon]=collections[type]
   const {records,members,project}=view
   const archived=project.data.archived
@@ -24,7 +25,26 @@ export function Collection({type,view,edit,allowedRecord=()=>true}){
     const text=['# '+(type==='report'?project.data.title:'Forschungstagebuch'),...rows.map(r=>'## '+r.data.title+'\n\n'+(r.type==='journal'?[r.data.date,r.data.time,members.find(m=>m.id===r.author)?.name].filter(Boolean).join(' · ')+'\n\n':'')+asMarkdown(r.data)+(r.data.links?.length?'\n\nVerknüpfte Inhalte: '+r.data.links.map(id=>records.find(x=>x.id===id)?.data.title).filter(Boolean).join(', '):'')),...(type==='report'&&sources.length?['## Quellenverzeichnis (Projektquellen)',...sources.map(r=>'- '+citation(r))]:[])]
     download(title+'.md',text.join('\n\n'))
   }
-  return <><Heading title={title} subtitle={subtitle} actions={<>{type==='journal'?<a className="btn" href={'/api/projects/'+project.id+'/journal-export'}><Download size={16}/> Export</a>:type==='report'&&<button className="btn" onClick={exportText}><Download size={16}/> Export</button>}<NewButton disabled={archived} onClick={()=>edit(type)}>{typeNames[type]}</NewButton></>}/>
+  function saveReport(format){
+    setExportError('')
+    const lines=[{tag:'h1',text:project.data.title},...rows.flatMap(record=>[
+      {tag:'h2',text:record.data.title},
+      ...(record.data.blocks||[]).flatMap(block=>[
+        ...(block.type&&block.type!=='Text'?[{tag:'h3',text:block.type}]:[]),
+        ...(block.text?[{tag:'p',text:block.text}]:[]),
+        ...(block.file?[{tag:'p',text:'Anhang: '+(records.find(item=>item.id===block.file)?.data.title||'Datei')}]:[])
+      ])
+    ])]
+    if(sources.length)lines.push({tag:'h2',text:'Quellenverzeichnis'},...sources.map(source=>({tag:'p',text:citation(source)})))
+    try{exportReport(format,project.data.title,lines)}catch(error){setExportError(error.message)}
+  }
+  return <><Heading title={title} subtitle={subtitle} actions={<>{type==='journal'?<a className="btn" href={'/api/projects/'+project.id+'/journal-export'}><Download size={16}/> Export</a>:type==='report'&&<details><summary>Bericht exportieren</summary><div className="actions">
+      <button className="btn" type="button" onClick={()=>saveReport('docx')}>Word</button>
+      <button className="btn" type="button" onClick={()=>saveReport('pdf')}>PDF drucken</button>
+      <button className="btn" type="button" onClick={()=>saveReport('html')}>HTML</button>
+      <button className="btn" type="button" onClick={exportText}>Markdown</button>
+    </div></details>}<NewButton disabled={archived} onClick={()=>edit(type)}>{typeNames[type]}</NewButton></>}/>
+    {exportError&&<p className="error" role="alert">{exportError}</p>}
     {type==='onenote'&&<p className="message"><Link2 size={17}/> Füge einen Freigabelink aus OneNote ein. Die Berechtigungen zum Öffnen werden in Microsoft 365 verwaltet.</p>}
     {type==='report'&&!archived&&allowedRecord('task')&&<button className="btn section-action" onClick={()=>edit('task',null,{title:'Präsentation für den Wettbewerb vorbereiten',checklist:[{text:'Ergebnisse für die Präsentation auswählen',done:false},{text:'Folien oder Poster vorbereiten',done:false},{text:'Probevortrag halten',done:false}]})}>Wettbewerbscheckliste anlegen</button>}
     <div className="toolbar"><Field label={title+' durchsuchen'} type="search" value={search} onChange={setSearch} placeholder="Suchen …"/></div>
@@ -46,7 +66,7 @@ export function Collection({type,view,edit,allowedRecord=()=>true}){
     })}</div>:<Empty icon={Icon}>{search?'Keine Einträge zur Suche gefunden.':'Hier erscheinen die Einträge eures Projekts.'}</Empty>}
   </>
 }
-export function Files({view,edit,upload,notify}){
+export function Files({view,edit,upload,notify,canSql}){
   const [folder,setFolder]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('Alle'),[preview,setPreview]=useState(null),[sending,setSending]=useState(false)
   const {project,records,uploadMB}=view
   const archived=project.data.archived
@@ -57,7 +77,7 @@ export function Files({view,edit,upload,notify}){
   async function handleUpload(files){setSending(true);try{for(const file of files)await upload(file,dir?.id||'');notify('Dateien gespeichert.')}catch(e){notify(e.message,true)}finally{setSending(false)}}
   return <><Heading title="Dateien" subtitle={'Projektdateien und Rohdaten · Uploadlimit '+uploadMB+' MB pro Datei'} actions={<><button className="btn" disabled={archived} onClick={()=>edit('folder',null,{folder:dir?.id||''})}><Folder size={16}/> Ordner</button><label className={'btn primary upload-label '+(archived?'disabled':'')}><Upload size={16}/>{sending?'Lädt hoch …':'Hochladen'}<input type="file" multiple disabled={archived||sending} onChange={e=>{if(e.target.files.length)handleUpload(Array.from(e.target.files));e.target.value=''}}/></label></>}/>
     <div className="toolbar"><div className="actions breadcrumbs"><button className="text-button" onClick={()=>setFolder('')}>Projektdateien</button>{breadcrumbs.map(r=><React.Fragment key={r.id}><ChevronRight size={15}/><button className="text-button" onClick={()=>setFolder(r.id)}>{r.data.title}</button></React.Fragment>)}</div><div className="actions"><Field label="Dateisuche" type="search" placeholder="Dateien suchen …" value={search} onChange={setSearch}/><Field label="Dateityp" value={filter} onChange={setFilter} options={['Alle','Ordner','Bilder','Dateien']}/></div></div>
-    <div className="panel">{rows.length?rows.map(r=><div className="file-row" key={r.id}>{r.type==='folder'?<Folder size={21}/>:<File size={21}/>}<div><button className="text-button" onClick={()=>r.type==='folder'?(setFolder(r.id),setSearch('')):setPreview(r)}>{r.data.title}</button><small className="muted">{r.type==='folder'?'Ordner':fileSize(r.data.size)}</small></div><div className="actions">{r.type==='file'&&<a className="btn" aria-label={r.data.title+' herunterladen'} href={fileUrl(project.id,r.id)}><Download size={16}/></a>}{!archived&&<button className="btn" onClick={()=>edit(r.type,r)}>Verwalten</button>}</div></div>):<Empty>Keine passenden Dateien oder Ordner vorhanden.</Empty>}</div>
+    <div className="panel">{rows.length?rows.map(r=><div className="file-row" key={r.id}>{r.type==='folder'?<Folder size={21}/>:<File size={21}/>}<div><button className="text-button" onClick={()=>r.type==='folder'?(setFolder(r.id),setSearch('')):setPreview(r)}>{r.data.title}</button><small className="muted">{r.type==='folder'?'Ordner':fileSize(r.data.size)}</small></div><div className="actions">{canSql&&r.type==='file'&&r.data.mime==='application/vnd.sqlite3'&&<a className="btn" href={'#'+project.id+'/sql/'+r.id}>In SQL öffnen</a>}{r.type==='file'&&<a className="btn" aria-label={r.data.title+' herunterladen'} href={fileUrl(project.id,r.id)}><Download size={16}/></a>}{!archived&&<button className="btn" onClick={()=>edit(r.type,r)}>Verwalten</button>}</div></div>):<Empty>Keine passenden Dateien oder Ordner vorhanden.</Empty>}</div>
     {preview&&<Modal module="files" title={preview.data.title} close={()=>setPreview(null)} wide>{preview.data.mime?.startsWith('image/')?<img className="block-image" src={fileUrl(project.id,preview.id,true)} alt={preview.data.title}/>:preview.data.mime==='application/pdf'?<a className="btn" href={fileUrl(project.id,preview.id,true)} target="_blank" rel="noreferrer">PDF im Browser ansehen <ExternalLink size={15}/></a>:<p className="muted">Diese Datei kannst du herunterladen und lokal öffnen.</p>}<a className="btn primary" href={fileUrl(project.id,preview.id)}><Download size={16}/> Herunterladen</a></Modal>}
   </>
 }

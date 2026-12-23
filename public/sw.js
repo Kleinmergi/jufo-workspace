@@ -7,3 +7,25 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(event.request).catch(()=>caches.match('/offline.html')))
   }
 })
+
+self.addEventListener('push', event => {
+  const payload = event.data?.json() || {}
+  event.waitUntil(self.registration.showNotification('JuFo Workspace', {
+    body: payload.body || 'Du hast eine neue Benachrichtigung.',
+    icon: '/icon-192.png',
+    data: { url: payload.url || '/' }
+  }))
+})
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const url = new URL(event.notification.data?.url || '/', self.location.origin)
+  if (url.origin !== self.location.origin) return
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async clients => {
+    const client = clients.find(item => new URL(item.url).pathname === '/')
+    if (client) {
+      await client.navigate(url.href)
+      return client.focus()
+    }
+    return self.clients.openWindow(url.href)
+  }))
+})
